@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import { Row, SectionHead } from '@/components/harbor/controls';
 import { useAlignSequenceMutation } from '@/store/tubxz_api';
 import type { TubulinFamily } from '@/store/tubxz_api';
 import { useAppDispatch } from '@/store/store';
@@ -69,46 +69,43 @@ export function RawFastaForm({ targetFamily, onClose }: RawFastaFormProps) {
   };
 
   return (
-    <form onSubmit={handleSubmit} className="p-2 bg-gray-50 rounded space-y-2">
-      <div className="flex gap-2">
+    <form onSubmit={handleSubmit} className="hb-sec px-3 py-2.5 min-h-0">
+      <SectionHead title="A sequence of your own" meta={targetFamily ? `aligned to ${targetFamily.replace('tubulin_', '')}` : undefined} />
+      <Row label="Name">
         <input
           type="text"
-          placeholder="Name (optional if FASTA header supplied)"
+          placeholder="optional when the FASTA has a header"
           value={name}
           onChange={e => setName(e.target.value)}
-          className="flex-1 px-2 py-1 text-xs border rounded"
+          className="hb-field flex-1"
           disabled={isLoading}
         />
-      </div>
-      <textarea
-        placeholder={`Paste FASTA (>header\\nSEQUENCE) or plain residue letters`}
-        value={text}
-        onChange={e => setText(e.target.value)}
-        rows={10}
-        className="w-full px-2 py-1 text-xs border rounded font-mono resize-y"
-        disabled={isLoading}
-        spellCheck={false}
-      />
-      {error && <p className="text-[10px] text-red-500 leading-tight">{error}</p>}
+      </Row>
+      <Row label="Sequence" top>
+        <textarea
+          placeholder={`Paste FASTA (>header\\nSEQUENCE) or plain residue letters`}
+          value={text}
+          onChange={e => setText(e.target.value)}
+          rows={12}
+          className="hb-field hb-field-num flex-1 resize-y"
+          style={{ height: 'auto', padding: '4px 6px', lineHeight: 1.45 }}
+          disabled={isLoading}
+          spellCheck={false}
+        />
+      </Row>
       {isLoading && (
-        <p className="text-[10px] text-blue-500 leading-tight">
-          Aligning against {targetFamily?.replace('tubulin_', '') ?? 'family'} reference…
-        </p>
+        <div className="hb-note">aligning against the {targetFamily?.replace('tubulin_', '') ?? 'family'} reference</div>
       )}
-      <div className="flex gap-2">
+      {error && <div className="hb-note" style={{ color: 'var(--hb-bad-ink)' }}>{error}</div>}
+      <div className="flex gap-1.5 mt-1">
         <button
           type="submit"
           disabled={isLoading || !text.trim() || !targetFamily}
-          className="flex-1 px-2 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50 flex items-center justify-center gap-1"
+          className="hb-btn hb-btn-accent"
         >
-          {isLoading ? <Loader2 size={12} className="animate-spin" /> : 'Align & add'}
+          Align and add
         </button>
-        <button
-          type="button"
-          onClick={onClose}
-          disabled={isLoading}
-          className="px-2 py-1 text-xs bg-gray-200 rounded hover:bg-gray-300"
-        >
+        <button type="button" onClick={onClose} disabled={isLoading} className="hb-btn">
           Cancel
         </button>
       </div>

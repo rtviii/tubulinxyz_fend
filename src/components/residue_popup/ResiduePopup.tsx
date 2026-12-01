@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { X, ExternalLink, Crosshair, Plus } from 'lucide-react';
+import { X, Crosshair } from 'lucide-react';
 import { useGetVariantsAtPositionQuery, useGetModificationsAtPositionQuery } from '@/store/tubxz_api';
 import type { VariantAnnotation, ModificationAnnotation } from '@/store/tubxz_api';
 import { MODIFICATION_COLORS } from '@/lib/colors/annotationPalette';
@@ -47,6 +47,27 @@ function useDrag(initialPos: { x: number; y: number }) {
 
   return { pos, onMouseDown, userDragged };
 }
+
+// ── Shared pieces of the card (chrome: the hb-* classes in app/globals.css) ──
+
+const Caret = ({ open }: { open: boolean }) => (
+  <span className="hb-g-car" data-open={open ? '' : undefined}>{'\u25B6'}</span>
+);
+
+/** A row that unfolds: caret, what it is, and at the far end a share bar and / or a count. */
+const FOLD_ROW = 'flex items-center gap-1.5 min-h-[18px] px-1 -mx-1 rounded-[2px] cursor-pointer select-none hover:bg-hb-hover';
+
+/** A share of a total, as the facet lists draw it: a hairline with a short bar on it. */
+function ShareBar({ part, total, color }: { part: number; total: number; color?: string }) {
+  const fraction = total > 0 ? part / total : 0;
+  return (
+    <span className="hb-f-bar flex-1 min-w-[24px]" title={`${part} / ${total}`}>
+      <i style={{ width: `${Math.max(fraction * 100, 4)}%`, ...(color ? { background: color, opacity: 1 } : null) }} />
+    </span>
+  );
+}
+
+const Dash = () => <span className="dim">{'\u2014'}</span>;
 
 // ── Shared content (the inner card) ──────────────────────────
 
@@ -125,65 +146,52 @@ export function ResiduePopupContent({ target, onClose, onFocus, onToggleBallStic
 
   return (
     <>
-      {/* Title bar: the whole header is the drag handle (OS-window style) */}
+      {/* Title line: the whole of it is the drag handle (OS-window style) */}
       <div
-        className="flex items-center gap-1 px-1.5 py-1 border-b border-gray-200/70 bg-gray-50/60 rounded-t-lg cursor-grab active:cursor-grabbing select-none"
+        className="hb-sec-head px-[9px] pt-1.5 pb-1 cursor-grab active:cursor-grabbing select-none"
         onMouseDown={onMouseDownHeader}
         title={`${target.label} · col ${target.masterIndex}`}
       >
-        <span className="font-mono font-bold text-gray-900 text-xs">
+        <span className="hb-val" style={{ fontWeight: 600, fontSize: 11.5, color: 'var(--hb-ink-1)' }}>
           {target.residueLetter}
           {target.authSeqId !== undefined ? target.authSeqId : target.masterIndex}
         </span>
-        <div className="flex-1" />
-        <div className="flex items-center gap-0.5" onMouseDown={stopDrag}>
+        <span className="hb-label overflow-hidden text-ellipsis min-w-0">{target.label}</span>
+        <span className="hb-sec-rule" />
+        <div className="flex items-center gap-px" onMouseDown={stopDrag}>
           {onFocus && (
-            <button
-              onClick={onFocus}
-              onMouseDown={stopDrag}
-              className="p-0.5 rounded hover:bg-gray-200 text-gray-400 hover:text-blue-500 transition-colors"
-              title="Focus residue"
-            >
-              <Crosshair size={11} />
+            <button type="button" onClick={onFocus} onMouseDown={stopDrag} className="hb-icon-btn" style={{ width: 17, height: 17 }} title="Focus residue">
+              <Crosshair size={11} strokeWidth={1.5} />
             </button>
           )}
           {onToggleBallStick && target.authSeqId !== undefined && (
             <button
+              type="button"
               onClick={onToggleBallStick}
               onMouseDown={stopDrag}
-              className={`p-0.5 rounded transition-colors ${ballStickActive ? 'bg-amber-100 text-amber-600' : 'hover:bg-gray-200 text-gray-400 hover:text-amber-500'}`}
+              className="hb-icon-btn"
+              style={{ width: 17, height: 17, ...(ballStickActive ? { background: 'var(--hb-chip-on)', boxShadow: 'inset 0 0 0 1px var(--hb-accent)' } : null) }}
               title={ballStickActive ? 'Hide ball-and-stick' : 'Show ball-and-stick'}
             >
-              <img src="/landing/ligand_icon.svg" alt="ligand" className={`w-[11px] h-[11px] ${ballStickActive ? 'opacity-80' : 'opacity-40 hover:opacity-80'}`} />
+              <img src="/landing/ligand_icon.svg" alt="ball-and-stick" className="w-[11px] h-[11px]" style={{ opacity: ballStickActive ? 0.9 : 0.5 }} />
             </button>
           )}
-          <button
-            onClick={onClose}
-            onMouseDown={stopDrag}
-            className="p-0.5 rounded hover:bg-gray-200 text-gray-400 hover:text-gray-600 transition-colors"
-          >
-            <X size={11} />
+          <button type="button" onClick={onClose} onMouseDown={stopDrag} className="hb-icon-btn" style={{ width: 17, height: 17 }} title="Close">
+            <X size={11} strokeWidth={1.5} />
           </button>
         </div>
       </div>
 
-      <div className="px-1.5 py-0.5 max-h-[340px] overflow-y-auto no-scrollbar" style={{ minWidth: 240 }}>
-        {!hasFamily && (
-          <div className="text-[9px] text-gray-400 italic">No family data available</div>
-        )}
+      <div className="px-[9px] pb-2 max-h-[340px] overflow-y-auto no-scrollbar flex flex-col gap-1.5" style={{ minWidth: 240 }}>
+        {!hasFamily && <div className="hb-note">no family data for this residue</div>}
 
-        {isLoading && (
-          <div className="flex items-center gap-1.5 py-1.5">
-            <div className="animate-spin h-2.5 w-2.5 border border-gray-300 border-t-transparent rounded-full" />
-            <span className="text-[9px] text-gray-400">Loading...</span>
-          </div>
-        )}
+        {isLoading && <div className="hb-note">loading</div>}
 
         {!isLoading && hasFamily && (
           <>
             {/* Unified substitutions -- all sources merged by path */}
             {subPathGroups.length > 0 && (
-              <div className="mb-0.5">
+              <div>
                 <SectionHeader
                   label="Substitutions"
                   count={allSubs.length}
@@ -202,7 +210,7 @@ export function ResiduePopupContent({ target, onClose, onFocus, onToggleBallStic
 
             {/* Modifications grouped by type */}
             {Object.keys(modsByType).length > 0 && (
-              <div className="mb-0.5">
+              <div>
                 <SectionHeader
                   label="Modifications"
                   count={modifications.length}
@@ -223,7 +231,7 @@ export function ResiduePopupContent({ target, onClose, onFocus, onToggleBallStic
 
             {/* User-added annotation tracks matching this position */}
             {trackHits.length > 0 && (
-              <div className="mb-0.5">
+              <div>
                 <SectionHeader
                   label="Currently in tracks"
                   count={trackHits.length}
@@ -242,7 +250,7 @@ export function ResiduePopupContent({ target, onClose, onFocus, onToggleBallStic
 
             {/* Empty state */}
             {subPathGroups.length === 0 && modifications.length === 0 && trackHits.length === 0 && (
-              <div className="text-[9px] text-gray-400 py-1">No annotations at this position</div>
+              <div className="hb-note">no annotations at this position</div>
             )}
           </>
         )}
@@ -262,14 +270,11 @@ function SectionHeader({
   onToggle: () => void;
 }) {
   return (
-    <div
-      className="flex items-center gap-1 px-0.5 py-px mb-px cursor-pointer rounded hover:bg-gray-100 select-none"
-      onClick={onToggle}
-    >
-      <span className="text-[8px] text-gray-500 w-2 text-center leading-none">{open ? '▾' : '▸'}</span>
-      <span className="text-[8px] font-semibold text-gray-500 uppercase tracking-wider">
-        {label} <span className="text-gray-400">({count})</span>
-      </span>
+    <div className="hb-sec-head cursor-pointer select-none" onClick={onToggle}>
+      <Caret open={open} />
+      <span className="hb-sec-title">{label}</span>
+      <span className="hb-sec-rule" />
+      <span className="hb-sec-meta">{count}</span>
     </div>
   );
 }
@@ -305,67 +310,54 @@ function SubstitutionPathRow({
   onAlignChain?: (pdbId: string, chainId: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const fraction = total > 0 ? variants.length / total : 0;
-  // Neutral slate fill in the popup so the bars don't compete with the 3D/MSA
-  // substitution color (which is orange globally).
-  const barColor = '#94a3b8'; // slate-400
-
   const litEntries = variants.filter(v => v.source !== 'structural');
   const structEntries = variants.filter(v => v.source === 'structural');
 
   return (
     <div>
-      <div
-        className="flex items-center gap-1 text-[9px] cursor-pointer hover:bg-gray-50 rounded px-0.5 py-px"
-        onClick={() => setExpanded(e => !e)}
-      >
-        <span className="text-gray-400 w-2 text-center flex-shrink-0">{expanded ? '▾' : '▸'}</span>
-        <span className="font-mono font-semibold text-gray-700 w-8 flex-shrink-0">{path}</span>
-        <div className="flex-1 h-1.5 bg-gray-100 rounded-sm overflow-hidden" title={`${variants.length} / ${total}`}>
-          <div className="h-full rounded-sm" style={{ width: `${Math.max(fraction * 100, 4)}%`, backgroundColor: barColor }} />
-        </div>
-        <span className="text-[8px] text-gray-500 tabular-nums w-4 text-right">{variants.length}</span>
+      <div className={FOLD_ROW} onClick={() => setExpanded(e => !e)}>
+        <Caret open={expanded} />
+        <span className="hb-val w-8 flex-shrink-0" style={{ fontWeight: 600, color: 'var(--hb-ink-1)' }}>{path}</span>
+        {/* The bar stays in the neutral ink: the substitution colour belongs to the 3D view and the grid. */}
+        <ShareBar part={variants.length} total={total} />
+        <span className="hb-f-n w-5">{variants.length}</span>
       </div>
       {expanded && (
-        <div className="ml-3 pl-1.5 border-l border-gray-200 mt-0.5 mb-0.5 max-h-44 overflow-y-auto no-scrollbar">
-          {/* Literature entries -- amber left border */}
+        <div className="hb-site max-h-44 overflow-y-auto no-scrollbar" style={{ gap: 4 }}>
+          {/* Literature entries first: what was reported, where, and the reference */}
           {litEntries.map((v, i) => {
             const detail = [v.species, v.tubulin_type].filter(Boolean).join(' / ');
             return (
-              <div key={`lit-${i}`} className="pl-1.5 py-0.5 my-px border-l-2 border-amber-300 bg-amber-50/40 rounded-r text-[8px]">
-                <div className="flex items-center gap-1">
-                  <span className="text-amber-800 font-medium">{detail || 'Literature'}</span>
-                  {v.reference_link && (
-                    <a href={v.reference_link} target="_blank" rel="noopener noreferrer"
-                      className="text-blue-600 hover:text-blue-800 underline break-all ml-auto" onClick={e => e.stopPropagation()}>
-                      {v.reference_link}
-                    </a>
-                  )}
+              <div key={`lit-${i}`} className="flex flex-col gap-px">
+                <div className="flex items-baseline gap-1.5">
+                  <span className="hb-tag">lit</span>
+                  <span className="text-[10.5px] text-hb-ink-2">{detail || 'Literature'}</span>
                 </div>
-                {v.phenotype && (
-                  <div className="text-[7px] text-amber-600/70 mt-px leading-snug">{v.phenotype}</div>
-                )}
-                {v.reference && (
-                  <div className="text-[7px] text-gray-400 italic mt-px leading-snug">{v.reference}</div>
+                {v.phenotype && <div className="text-[10px] leading-[1.35] text-hb-ink-3">{v.phenotype}</div>}
+                {v.reference && <div className="text-[9.5px] leading-[1.35] italic text-hb-ink-4">{v.reference}</div>}
+                {v.reference_link && (
+                  <a href={v.reference_link} target="_blank" rel="noopener noreferrer" className="hb-link break-all" onClick={e => e.stopPropagation()}>
+                    {v.reference_link}
+                  </a>
                 )}
               </div>
             );
           })}
-          {/* Structural entries -- single line each with species and always-visible Align button */}
+          {/* Structural entries: one line each, with the species and a way to align the chain */}
           {structEntries.map((v, i) => {
             const org = v.rcsb_id && organismMap ? organismMap[v.rcsb_id]?.[0] ?? null : null;
             return (
-              <div key={`str-${i}`} className="flex items-center gap-1 text-[8px] text-gray-500 py-px">
-                <span className="font-mono text-gray-600">{v.rcsb_id ?? '?'}:{v.entity_id ?? '?'}</span>
-                {org && <span className="text-gray-400 italic flex-1">{org}</span>}
+              <div key={`str-${i}`} className="flex items-center gap-1.5 min-h-[16px]">
+                <span className="hb-val">{v.rcsb_id ?? '?'}:{v.entity_id ?? '?'}</span>
+                {org && <span className="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[10px] italic text-hb-ink-3">{org}</span>}
                 {onAlignChain && v.rcsb_id && v.entity_id && (
                   <button
+                    type="button"
                     onClick={(e) => { e.stopPropagation(); onAlignChain(v.rcsb_id!, v.entity_id!); }}
-                    className="ml-auto inline-flex items-center gap-0.5 px-1.5 py-0 rounded border border-blue-300 bg-blue-50 text-blue-600 hover:bg-blue-100 hover:text-blue-700 hover:border-blue-400 transition-colors text-[8px] font-medium leading-[1.35]"
+                    className="hb-tag hb-tag-pick ml-auto"
                     title={`Align ${v.rcsb_id}:${v.entity_id} as a new polymer`}
                   >
-                    <Plus size={8} strokeWidth={2.5} />
-                    <span>Align</span>
+                    + Align
                   </button>
                 )}
               </div>
@@ -390,7 +382,6 @@ function ModificationTypeRow({
   const [openSpecies, setOpenSpecies] = useState<Record<string, boolean>>({});
 
   const color = MODIFICATION_COLORS[type] ?? '#9ca3af';
-  const fraction = total > 0 ? mods.length / total : 0;
 
   // Group records by species (unknown species collapsed under "—")
   const speciesGroups: Record<string, ModificationAnnotation[]> = {};
@@ -403,75 +394,69 @@ function ModificationTypeRow({
 
   return (
     <div>
-      <div
-        className="flex items-center gap-1 text-[9px] cursor-pointer hover:bg-gray-50 rounded px-0.5 py-px"
-        onClick={() => setExpanded(e => !e)}
-      >
-        <span className="text-gray-400 w-2 text-center flex-shrink-0">{expanded ? '▾' : '▸'}</span>
-        <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: color }} />
-        <span className="text-gray-700 font-medium">
+      <div className={FOLD_ROW} onClick={() => setExpanded(e => !e)}>
+        <Caret open={expanded} />
+        <span className="hb-sw" style={{ backgroundColor: color }} />
+        <span className="text-[10.5px] text-hb-ink-2 whitespace-nowrap">
           {type.charAt(0).toUpperCase() + type.slice(1)}
         </span>
-        <div className="flex-1 h-1.5 bg-gray-100 rounded-sm overflow-hidden" title={`${mods.length} / ${total}`}>
-          <div className="h-full rounded-sm" style={{ width: `${Math.max(fraction * 100, 4)}%`, backgroundColor: color }} />
-        </div>
-        <span className="text-[8px] text-gray-500 tabular-nums w-4 text-right">{mods.length}</span>
+        <ShareBar part={mods.length} total={total} color={color} />
+        <span className="hb-f-n w-5">{mods.length}</span>
       </div>
 
       {expanded && (
-        <div className="ml-3 pl-1.5 border-l border-gray-200 mt-0.5 mb-0.5">
+        <div className="hb-site" style={{ gap: 2 }}>
           {orderedSpecies.map(([species, records]) => {
             const isOpen = !!openSpecies[species];
             return (
               <div key={species}>
                 <div
-                  className="flex items-center gap-1 text-[9px] cursor-pointer hover:bg-gray-50 rounded px-0.5 py-px"
+                  className={FOLD_ROW}
                   onClick={() => setOpenSpecies(prev => ({ ...prev, [species]: !prev[species] }))}
                 >
-                  <span className="text-gray-400 w-2 text-center">{isOpen ? '▾' : '▸'}</span>
-                  <span className="italic text-gray-700">{species}</span>
-                  <span className="text-[8px] text-gray-400 tabular-nums">×{records.length}</span>
+                  <Caret open={isOpen} />
+                  <span className="text-[10.5px] italic text-hb-ink-2">{species}</span>
+                  <span className="hb-f-n ml-auto">{'\u00D7'}{records.length}</span>
                 </div>
 
                 {isOpen && (
-                  <div className="mt-0.5 mb-0.5 overflow-x-auto no-scrollbar">
-                    <table className="text-[8px] border-collapse">
+                  <div className="mt-0.5 mb-1 overflow-x-auto no-scrollbar">
+                    <table className="hb-tt" style={{ tableLayout: 'auto', width: 'max-content', minWidth: '100%' }}>
                       <thead>
-                        <tr className="text-gray-400">
-                          <th className="text-left font-medium px-0.5 py-px border-b border-gray-100 whitespace-nowrap">Isotype</th>
-                          <th className="text-left font-medium px-0.5 py-px border-b border-gray-100 whitespace-nowrap">Phenotype</th>
-                          <th className="text-left font-medium px-0.5 py-px border-b border-gray-100 whitespace-nowrap">UniProt</th>
-                          <th className="text-left font-medium px-0.5 py-px border-b border-gray-100 whitespace-nowrap">Source</th>
-                          <th className="text-left font-medium px-0.5 py-px border-b border-gray-100 whitespace-nowrap">Keywords</th>
-                          <th className="text-left font-medium px-0.5 py-px border-b border-gray-100 whitespace-nowrap">Notes</th>
+                        <tr>
+                          <th>Isotype</th>
+                          <th>Phenotype</th>
+                          <th>UniProt</th>
+                          <th>Source</th>
+                          <th>Keywords</th>
+                          <th>Notes</th>
                         </tr>
                       </thead>
                       <tbody>
                         {records.map((r, i) => {
                           const sourceLabel = r.database_source || r.database_link;
                           return (
-                            <tr key={i} className="text-gray-600 hover:bg-gray-50 align-top">
-                              <td className="px-0.5 py-px border-b border-gray-50 font-mono whitespace-nowrap">{r.tubulin_type || <span className="text-gray-300">—</span>}</td>
-                              <td className="px-0.5 py-px border-b border-gray-50 whitespace-nowrap">{r.phenotype || <span className="text-gray-300">—</span>}</td>
-                              <td className="px-0.5 py-px border-b border-gray-50 font-mono whitespace-nowrap">{r.uniprot_id || <span className="text-gray-300">—</span>}</td>
-                              <td className="px-0.5 py-px border-b border-gray-50 whitespace-nowrap">
+                            <tr key={i} style={{ cursor: 'default' }}>
+                              <td>{r.tubulin_type || <Dash />}</td>
+                              <td className="w" style={{ color: 'var(--hb-ink-2)' }}>{r.phenotype || <Dash />}</td>
+                              <td>{r.uniprot_id || <Dash />}</td>
+                              <td>
                                 {r.database_link ? (
                                   <a
                                     href={r.database_link}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     onClick={e => e.stopPropagation()}
-                                    className="text-blue-600 hover:text-blue-800 underline inline-flex items-center gap-0.5"
+                                    className="hb-link"
                                   >
-                                    <span>{sourceLabel}</span>
-                                    <ExternalLink size={7} className="flex-shrink-0" />
+                                    {sourceLabel}
                                   </a>
                                 ) : (
-                                  sourceLabel || <span className="text-gray-300">—</span>
+                                  sourceLabel || <Dash />
                                 )}
                               </td>
-                              <td className="px-0.5 py-px border-b border-gray-50 whitespace-nowrap">{r.keywords || <span className="text-gray-300">—</span>}</td>
-                              <td className="px-0.5 py-px border-b border-gray-50 whitespace-nowrap">{r.notes || <span className="text-gray-300">—</span>}</td>
+                              <td className="w">{r.keywords || <Dash />}</td>
+                              <td className="w">{r.notes || <Dash />}</td>
                             </tr>
                           );
                         })}
@@ -518,22 +503,22 @@ function TrackHitRow({
   return (
     <div>
       <div
-        className="flex items-center gap-1 text-[9px] cursor-pointer hover:bg-gray-50 rounded px-0.5 py-px"
+        className={FOLD_ROW}
         onClick={() => setExpanded(e => !e)}
         onMouseEnter={() => dispatch(setHoveredTrack(entry.spec.id))}
         onMouseLeave={() => dispatch(setHoveredTrack(null))}
       >
-        <span className="text-gray-400 w-2 text-center flex-shrink-0">{expanded ? '▾' : '▸'}</span>
-        <span className="w-1.5 h-1.5 rounded-sm flex-shrink-0" style={{ backgroundColor: color }} />
-        <span className="text-gray-700 font-medium truncate" title={entry.spec.label}>
+        <Caret open={expanded} />
+        <span className="hb-sw" style={{ backgroundColor: color }} />
+        <span className="text-[10.5px] text-hb-ink-2 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap" title={entry.spec.label}>
           {entry.spec.label}
         </span>
-        <span className="text-[8px] text-gray-400 tabular-nums ml-auto">×{recordCount}</span>
+        <span className="hb-f-n ml-auto">{'\u00D7'}{recordCount}</span>
       </div>
       {expanded && (
-        <div className="ml-3 pl-1.5 border-l border-gray-200 mt-0.5 mb-0.5 max-h-32 overflow-y-auto no-scrollbar">
+        <div className="hb-site max-h-32 overflow-y-auto no-scrollbar" style={{ gap: 2 }}>
           {position.matched_records.map((rec, i) => (
-            <div key={i} className="text-[8px] text-gray-500 py-px leading-snug break-all">
+            <div key={i} className="text-[10px] leading-[1.35] text-hb-ink-3 break-all">
               {summarize(rec)}
             </div>
           ))}
@@ -612,12 +597,12 @@ function AnchoredPopup({
         <line
           x1={anchorX} y1={anchorY}
           x2={connectorEnd.x} y2={connectorEnd.y}
-          stroke="#3b82f6" strokeWidth={1.5} strokeDasharray="4 3" opacity={0.7}
+          strokeWidth={1} strokeDasharray="4 3" opacity={0.8} style={{ stroke: 'var(--hb-accent)' }}
         />
-        <circle cx={anchorX} cy={anchorY} r={4} fill="#3b82f6" opacity={0.8} />
+        <circle cx={anchorX} cy={anchorY} r={3} opacity={0.9} style={{ fill: 'var(--hb-accent)' }} />
       </svg>
       <div
-        className="fixed z-[9999] bg-white/80 backdrop-blur border border-slate-200/60 rounded-lg shadow-lg min-w-[220px] text-sm"
+        className="hb-pop fixed z-[9999] min-w-[220px]"
         style={{ top: popupPos.y, left: popupPos.x }}
         onMouseEnter={() => onHoverResidue?.(target, true)}
         onMouseLeave={() => onHoverResidue?.(target, false)}
@@ -666,7 +651,7 @@ export function StaticPopup({
   return (
     <div
       ref={menuRef}
-      className="fixed z-[9999] bg-white/80 backdrop-blur border border-slate-200/60 rounded-lg shadow-lg min-w-[220px] text-sm"
+      className="hb-pop fixed z-[9999] min-w-[220px]"
       style={{ top: pos.y, left: pos.x }}
       onMouseEnter={() => onHoverResidue?.(target, true)}
       onMouseLeave={() => onHoverResidue?.(target, false)}

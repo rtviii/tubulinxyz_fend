@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { Segmented } from '@/components/harbor/controls';
 import { AlignStructureForm } from './AlignStructureForm';
 import { PolymerBrowser } from './PolymerBrowser';
 import { RawFastaForm } from './RawFastaForm';
@@ -125,65 +126,42 @@ export function AlignmentDialog({
     return () => window.removeEventListener('keydown', handleKey);
   }, [onClose]);
 
+  const familyName = targetFamily?.startsWith('tubulin_') ? `${targetFamily.slice(8)}-tubulin` : targetFamily;
+
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="absolute inset-0 bg-black/30" onClick={onClose} />
+      <div className="absolute inset-0" style={{ background: 'rgba(16, 42, 67, 0.22)' }} onClick={onClose} />
 
-  <div className="relative bg-white rounded-lg shadow-xl w-[900px] max-h-[80vh] flex flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 flex-shrink-0">
-          <div className="flex items-center gap-3">
-            <h2 className="text-sm font-semibold text-gray-800">Add Alignment</h2>
-            <span className="text-[10px] text-gray-400">
-              target: {targetChainId}
-              {targetFamily && ` (${targetFamily.replace('tubulin_', '')})`}
-            </span>
-          </div>
-          <button onClick={onClose} className="p-1 text-gray-400 hover:text-gray-600">
-            <X size={14} />
-          </button>
-        </div>
-
-        {/* Tabs */}
-        <div className="flex border-b border-gray-100 px-4 flex-shrink-0">
-          <button
-            onClick={() => setTab('browse')}
-            className={`px-3 py-2 text-[11px] font-medium border-b-2 transition-colors ${
-              tab === 'browse' ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-400 hover:text-gray-600'
-            }`}
-          >
-            Browse Database
-          </button>
-          <button
-            onClick={() => setTab('direct')}
-            className={`px-3 py-2 text-[11px] font-medium border-b-2 transition-colors ${
-              tab === 'direct' ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-400 hover:text-gray-600'
-            }`}
-          >
-            Direct PDB + Chain
-          </button>
-          <button
-            onClick={() => setTab('fasta')}
-            className={`px-3 py-2 text-[11px] font-medium border-b-2 transition-colors ${
-              tab === 'fasta' ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-400 hover:text-gray-600'
-            }`}
-          >
-            Raw FASTA
+      <div className="hb-pop relative flex flex-col" style={{ width: 'min(900px, calc(100vw - 32px))', height: 'min(640px, 80vh)' }}>
+        {/* Title line: what this is, onto what, how to pick the chain */}
+        <div className="hb-view-head">
+          <span className="hb-view-title">Align a chain</span>
+          <span className="hb-view-meta">
+            onto {targetChainId}{familyName ? ` · ${familyName}` : ''}
+          </span>
+          <span className="flex-1" />
+          <Segmented<Tab>
+            options={[
+              { value: 'browse', label: 'Browse', title: 'Pick a chain from the database' },
+              { value: 'direct', label: 'PDB + chain', title: 'Name a structure and a chain' },
+              { value: 'fasta', label: 'FASTA', title: 'Paste a sequence' },
+            ]}
+            value={tab}
+            onChange={setTab}
+          />
+          <button type="button" onClick={onClose} className="hb-icon-btn ml-1" title="Close">
+            <X size={13} strokeWidth={1.5} />
           </button>
         </div>
 
         {/* Body */}
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {tab === 'browse' && (
-            <div className="px-4 py-2 h-full flex flex-col min-h-0">
-              {pendingAlign && (
-                <div className="mb-2 px-2 py-1 bg-blue-50 rounded text-[10px] text-blue-600 flex-shrink-0">
-                  Aligning {pendingAlign.pdbId}:{pendingAlign.chainId}...
-                </div>
-              )}
-              {alignError && (
-                <div className="mb-2 px-2 py-1 bg-red-50 rounded text-[10px] text-red-500 flex-shrink-0">
-                  {alignError}
+            <>
+              {(pendingAlign || alignError) && (
+                <div className="flex-shrink-0 px-3 py-1 border-b border-hb-line">
+                  {pendingAlign && <div className="hb-note">aligning {pendingAlign.pdbId}:{pendingAlign.chainId}</div>}
+                  {alignError && <div className="hb-note" style={{ color: 'var(--hb-bad-ink)' }}>{alignError}</div>}
                 </div>
               )}
               <PolymerBrowser
@@ -191,26 +169,22 @@ export function AlignmentDialog({
                 alignedChainKeys={alignedChainKeys}
                 onSelectChain={handleBrowseSelect}
               />
-            </div>
+            </>
           )}
           {tab === 'direct' && (
-            <div className="p-4">
-              <AlignStructureForm
-                targetChainId={targetChainId}
-                instance={instance}
-                targetFamily={targetFamily}
-                masterLength={masterLength}
-                onClose={onClose}
-              />
-            </div>
+            <AlignStructureForm
+              targetChainId={targetChainId}
+              instance={instance}
+              targetFamily={targetFamily}
+              masterLength={masterLength}
+              onClose={onClose}
+            />
           )}
           {tab === 'fasta' && (
-            <div className="p-4">
-              <RawFastaForm
-                targetFamily={targetFamily}
-                onClose={onClose}
-              />
-            </div>
+            <RawFastaForm
+              targetFamily={targetFamily}
+              onClose={onClose}
+            />
           )}
         </div>
       </div>

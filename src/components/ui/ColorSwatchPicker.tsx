@@ -1,8 +1,8 @@
 'use client';
 
-import { ColorPicker } from 'antd';
-import type { Color } from 'antd/es/color-picker';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, CSSProperties } from 'react';
+import { Popover } from '@/components/harbor/controls';
 
 interface ColorSwatchPickerProps {
   color: string;
@@ -18,11 +18,21 @@ interface ColorSwatchPickerProps {
   stopPropagation?: boolean;
 }
 
+// A spread of hues at one weight, then two neutrals: enough to tell a dozen layers apart.
+const PRESETS = [
+  '#E74C3C', '#E67E22', '#F39C12', '#D4C060', '#2ECC71', '#16A085', '#1ABC9C', '#3498DB',
+  '#4F92E8', '#8E44AD', '#A07CC0', '#D35400', '#E07850', '#C0392B', '#34495E', '#94A3B8',
+];
+
+const HEX = /^#?[0-9a-fA-F]{6}$/;
+const toInputHex = (c: string) => (HEX.test(c) ? (c.startsWith('#') ? c : `#${c}`).toLowerCase() : '#000000');
+
 /**
- * Small reusable swatch-as-trigger for antd's ColorPicker.
- * - `children` is the visible trigger element (the swatch/badge). If omitted, a default bar is rendered.
- * - `onChange` fires with the new hex on completed pick (ColorPicker `onChangeComplete`).
- * - `onReset` adds a "Reset to default" button in the panel when `isOverridden` is true.
+ * A swatch that opens the house colour pop-up.
+ * - `children` is the visible trigger (the swatch); without it a default swatch is drawn.
+ * - `onChange` fires with the new hex once a colour is settled on: a preset click, a typed hex
+ *   on Enter or blur, or the system picker closing.
+ * - `onReset` adds a Reset button to the pop-up while `isOverridden` is true.
  */
 export function ColorSwatchPicker({
   color,
@@ -36,49 +46,105 @@ export function ColorSwatchPicker({
   disabled,
   stopPropagation = true,
 }: ColorSwatchPickerProps) {
+  const triggerRef = useRef<HTMLSpanElement>(null);
+  const nativeRef = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState(color);
+
+  useEffect(() => {
+    setTyped(color);
+    if (nativeRef.current) nativeRef.current.value = toInputHex(color);
+  }, [color, open]);
+
+  // The system picker reports every drag as `input`; only its `change` (the picker closing) is a
+  // settled colour. React's onChange is the former, so listen for the latter directly.
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  useEffect(() => {
+    const el = nativeRef.current;
+    if (!open || !el) return;
+    const settle = () => onChangeRef.current(el.value);
+    el.addEventListener('change', settle);
+    return () => el.removeEventListener('change', settle);
+  }, [open]);
+
+  const commitTyped = () => {
+    const t = typed.trim();
+    if (!HEX.test(t)) return setTyped(color);
+    const hex = (t.startsWith('#') ? t : `#${t}`).toLowerCase();
+    if (hex !== color.toLowerCase()) onChange(hex);
+  };
+
   const trigger = children ?? (
-    <div
-      className={className ?? 'w-2 h-2 rounded-sm'}
+    <span
+      className={className ?? 'hb-sw'}
       style={{ backgroundColor: color, ...style }}
     />
   );
 
   return (
-    <ColorPicker
-      value={color}
-      disabled={disabled}
-      onChangeComplete={(c: Color) => onChange(c.toHexString())}
-      size="small"
-      disabledAlpha
-      panelRender={(panel) => (
-        <div onClick={(e) => stopPropagation && e.stopPropagation()}>
-          {panel}
-          {isOverridden && onReset && (
-            <div className="px-2 py-1 border-t border-gray-200 flex justify-end">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onReset();
-                }}
-                className="text-[10px] text-gray-600 hover:text-gray-900 underline"
-              >
-                Reset to default
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-    >
+    <>
       <span
+        ref={triggerRef}
         title={title}
+        onMouseDown={(e) => { if (stopPropagation) e.stopPropagation(); }}
         onClick={(e) => {
           if (stopPropagation) e.stopPropagation();
+          if (!disabled) setOpen((o) => !o);
         }}
-        className="inline-flex items-center cursor-pointer"
+        className="inline-flex items-center"
+        style={{ cursor: disabled ? 'default' : 'pointer' }}
       >
         {trigger}
       </span>
-    </ColorPicker>
+      {open && (
+        <Popover anchor={triggerRef.current} onClose={() => setOpen(false)} className="px-[9px] pt-2 pb-2 flex flex-col gap-2">
+          <div className="grid grid-cols-8 gap-[3px]">
+            {PRESETS.map((c) => {
+              const on = c.toLowerCase() === color.toLowerCase();
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  title={c}
+                  onClick={() => onChange(c.toLowerCase())}
+                  className="w-[15px] h-[15px] rounded-[1px] border p-0"
+                  style={{
+                    backgroundColor: c,
+                    borderColor: on ? 'var(--hb-ink-1)' : 'var(--hb-field-line)',
+                    boxShadow: on ? 'inset 0 0 0 1.5px var(--hb-page)' : undefined,
+                  }}
+                />
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="hb-label">Hex</span>
+            <input
+              className="hb-field hb-field-num"
+              style={{ width: 66 }}
+              value={typed}
+              spellCheck={false}
+              onChange={(e) => setTyped(e.target.value)}
+              onBlur={commitTyped}
+              onKeyDown={(e) => { if (e.key === 'Enter') commitTyped(); }}
+            />
+            <input
+              ref={nativeRef}
+              type="color"
+              defaultValue={toInputHex(color)}
+              title="Any other colour"
+              className="w-[19px] h-[19px] p-0 border border-hb-field-line rounded-[2px] bg-transparent cursor-pointer"
+            />
+            <span className="flex-1" />
+            {isOverridden && onReset && (
+              <button type="button" className="hb-btn hb-btn-sm" onClick={() => { onReset(); setOpen(false); }}>
+                Reset
+              </button>
+            )}
+          </div>
+        </Popover>
+      )}
+    </>
   );
 }

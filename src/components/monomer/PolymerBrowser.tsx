@@ -1,18 +1,14 @@
 // src/components/monomer/PolymerBrowser.tsx
 import { useMemo, useState, useCallback } from 'react';
-import { Plus, Loader2, ChevronUp, ChevronDown } from 'lucide-react';
-import { Select, TreeSelect } from 'antd';
-import {
-  Collapsible,
-  CollapsibleTrigger,
-  CollapsibleContent,
-} from '@/components/ui/collapsible';
+import { Plus } from 'lucide-react';
 import { usePolymerSearch } from '@/hooks/usePolymerSearch';
-import { getHexForFamily, getHexForIsotype, getHexForLigand } from '@/components/molstar/colors/palette';
+import { getHexForFamily, getHexForLigand } from '@/components/molstar/colors/palette';
 import { LIGAND_IGNORE_IDS } from '@/components/molstar/colors/palette';
 import { makeChainKey } from '@/lib/chain_key';
 import type { PolypeptideEntitySummary } from '@/store/tubxz_api';
 import { useGetStructureFacetsQuery, useGetTaxonomyTreeQuery } from '@/store/tubxz_api';
+import { Row, SectionHead, Segmented } from '@/components/harbor/controls';
+import { MultiPicker, TreePicker, type PickOption } from '@/components/harbor/Picker';
 
 // ── Constants ──
 
@@ -25,14 +21,6 @@ const FAMILY_SYMBOL: Record<string, string> = {
   tubulin_delta: '\u03B4', tubulin_epsilon: '\u03B5',
 };
 
-const FAMILY_GHOST_HEX: Record<string, string> = {
-  tubulin_alpha: '#D4C4A8',
-  tubulin_beta: '#B8C4D0',
-  tubulin_gamma: '#A07CC0',
-  tubulin_delta: '#5EAB70',
-  tubulin_epsilon: '#D4C060',
-};
-
 const ISOTYPE_FAMILY: Record<string, string> = {
   TUBA: 'tubulin_alpha',
   TUBB: 'tubulin_beta',
@@ -41,11 +29,12 @@ const ISOTYPE_FAMILY: Record<string, string> = {
   TUBE: 'tubulin_epsilon',
 };
 
-const VARIANT_TYPE_STYLE: Record<string, { label: string; color: string }> = {
-  substitution: { label: 'sub', color: '#f97316' },
-  insertion: { label: 'ins', color: '#22c55e' },
-  deletion: { label: 'del', color: '#ef4444' },
-};
+const VARIANT_TYPES = [
+  { value: 'any', label: 'any' },
+  { value: 'substitution', label: 'sub' },
+  { value: 'insertion', label: 'ins' },
+  { value: 'deletion', label: 'del' },
+];
 
 function formatFamilyLabel(f: string) {
   const special: Record<string, string> = {
@@ -88,7 +77,6 @@ export function PolymerBrowser({ defaultFamily, alignedChainKeys, onSelectChain 
   const { data: facets } = useGetStructureFacetsQuery();
   const { data: sourceTaxTree } = useGetTaxonomyTreeQuery({ taxType: 'source' });
 
-  const [posOpen, setPosOpen] = useState(false);
   const [sort, setSort] = useState<{ field: SortField; dir: SortDir }>({ field: 'pdb', dir: 'desc' });
 
   // ── Derived data ──
@@ -111,23 +99,25 @@ export function PolymerBrowser({ defaultFamily, alignedChainKeys, onSelectChain 
     });
   }, [facets, filters.family]);
 
-  // Combined ligand + MAP options (same pattern as StructureFiltersPanel)
-  const combinedOptions = useMemo(() => {
+  // Ligands and MAPs in one picker; the value's prefix says which filter it feeds.
+  const combinedOptions = useMemo((): PickOption[] => {
     const mapOpts = (facets?.tubulin_families ?? [])
       .filter((f: any) => !(TUBULIN_FAMILIES as readonly string[]).includes(f.value))
       .map((f: any) => ({
         value: `map:${f.value}`,
         label: formatFamilyLabel(f.value),
         count: f.count,
-        kind: 'map' as const,
+        // A MAP is a hollow pip, as in the catalogue.
+        lead: <span className="hb-pip" style={{ background: 'transparent', boxShadow: `inset 0 0 0 1px ${getHexForFamily(f.value)}` }} />,
       }));
     const ligOpts = (facets?.top_ligands ?? [])
       .filter((l: any) => !LIGAND_IGNORE_IDS.has(l.chemical_id))
       .map((l: any) => ({
         value: `lig:${l.chemical_id}`,
-        label: `${l.chemical_id} -- ${(l.chemical_name ?? '').toLowerCase().replace(/\b\w/g, (c: string) => c.toUpperCase())}`,
+        label: `${l.chemical_id}  ${(l.chemical_name ?? '').toLowerCase()}`,
+        tag: l.chemical_id,
         count: l.count,
-        kind: 'ligand' as const,
+        lead: <span className="hb-pip" style={{ background: getHexForLigand(l.chemical_id) }} />,
       }));
     return [...mapOpts, ...ligOpts];
   }, [facets]);
@@ -213,265 +203,165 @@ export function PolymerBrowser({ defaultFamily, alignedChainKeys, onSelectChain 
   const toggleInArray = (arr: string[], value: string) =>
     arr.includes(value) ? arr.filter(x => x !== value) : [...arr, value];
 
+  const tubulinFamilyChosen = filters.family.filter(f => (TUBULIN_FAMILIES as readonly string[]).includes(f));
+  const isoGroups: Array<[string, Array<{ value: string; count: number }>]> = [
+    ['α', isotopeItems.filter(i => i.value.startsWith('TUBA'))],
+    ['β', isotopeItems.filter(i => i.value.startsWith('TUBB'))],
+    ['', isotopeItems.filter(i => !i.value.startsWith('TUBA') && !i.value.startsWith('TUBB'))],
+  ];
+
   return (
     <div className="flex flex-col h-full min-h-0">
-      {/* ── Compact filters ── */}
-      <div className="flex-shrink-0 space-y-1.5 pb-2 border-b border-gray-100 overflow-y-auto" style={{ maxHeight: '50%' }}>
-        {/* Row: count + reset */}
-        <div className="flex items-center justify-between">
-          <span className="text-[9px] text-gray-400 tabular-nums">
-            {isFetching ? '...' : `${totalCount.toLocaleString()} entities`}
-          </span>
-          <button
-            onClick={resetFilters}
-            className="text-[8px] text-gray-300 hover:text-gray-500 uppercase tracking-wider font-medium"
-          >
-            reset
-          </button>
-        </div>
+      {/* ── Filters ── */}
+      <div className="hb-sec flex-shrink-0 px-3 pt-2 pb-2.5 border-b border-hb-line overflow-y-auto" style={{ maxHeight: '50%' }}>
+        <SectionHead title="Chains" meta={isFetching ? 'searching' : `${totalCount.toLocaleString()} entities`}>
+          <button type="button" className="hb-btn hb-btn-sm" onClick={resetFilters}>Clear</button>
+        </SectionHead>
 
-        {/* Family pills */}
-        <div className="flex flex-wrap gap-0.5">
-          {familyItems.map(item => {
-            const vivid = getHexForFamily(item.value);
-            const ghost = FAMILY_GHOST_HEX[item.value] ?? vivid;
-            const active = filters.family.includes(item.value);
-            const locked = lockedFamily === item.value;
-            return (
+        <Row label="Family" top>
+          <div className="hb-wrap">
+            {familyItems.map(item => (
               <button
                 key={item.value}
+                type="button"
+                className="hb-tag hb-tag-pick"
+                data-on={filters.family.includes(item.value) ? '' : undefined}
                 onClick={() => handleFamilyToggle(item.value)}
                 disabled={!!lockedFamily}
-                className={`px-1.5 py-px text-[9px] font-medium rounded-full border transition-all
-                  ${lockedFamily && !locked ? 'opacity-30' : ''} ${!!lockedFamily ? 'cursor-not-allowed' : ''}`}
-                style={active ? {
-                  borderColor: ghost,
-                  backgroundColor: `${ghost}18`,
-                  color: ghost,
-                  boxShadow: `0 0 6px ${ghost}30`,
-                } : {
-                  borderColor: `${vivid}35`,
-                  backgroundColor: 'white',
-                  color: '#9ca3af',
-                }}
-                title={`${item.count} structures`}
+                style={lockedFamily ? { cursor: 'default', opacity: lockedFamily === item.value ? 1 : 0.4 } : undefined}
+                title={lockedFamily ? 'The family is set by the chain being aligned to' : `${item.count} structures`}
               >
+                <span className="hb-pip" style={{ background: getHexForFamily(item.value) }} />
                 {FAMILY_SYMBOL[item.value] ?? item.value}
-                <span className="ml-0.5 text-[7px] opacity-60">{item.count}</span>
+                <span className="n">{item.count}</span>
               </button>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        </Row>
 
-        {/* Isotype pills */}
-        {isotopeItems.length > 0 && (() => {
-          type IsoItem = { value: string; count: number };
-          const alphaIso = isotopeItems.filter((i: IsoItem) => i.value.startsWith('TUBA'));
-          const betaIso = isotopeItems.filter((i: IsoItem) => i.value.startsWith('TUBB'));
-          const otherIso = isotopeItems.filter((i: IsoItem) => !i.value.startsWith('TUBA') && !i.value.startsWith('TUBB'));
-          const renderPills = (items: IsoItem[]) => items.map((item: IsoItem) => (
-            <button
-              key={item.value}
-              onClick={() => updateFilter('isotype', toggleInArray(filters.isotype, item.value))}
-              className="px-1 py-px text-[8px] font-medium rounded-full border transition-all"
-              style={filters.isotype.includes(item.value) ? {
-                borderColor: getHexForIsotype(item.value),
-                backgroundColor: `${getHexForIsotype(item.value)}18`,
-                color: getHexForIsotype(item.value),
-              } : {
-                borderColor: `${getHexForIsotype(item.value)}30`,
-                backgroundColor: 'white',
-                color: '#9ca3af',
-              }}
-            >
-              {item.value}
-              <span className="ml-0.5 text-[7px] opacity-60">{item.count}</span>
-            </button>
-          ));
-          return (
-            <div className="space-y-0.5">
-              {alphaIso.length > 0 && (
-                <div className="flex items-center gap-1">
-                  <span className="text-[7px] text-gray-300 font-medium w-2.5 flex-shrink-0">{'\u03B1'}</span>
-                  <div className="flex flex-wrap gap-px">{renderPills(alphaIso)}</div>
+        {isotopeItems.length > 0 && (
+          <Row label="Isotype" top>
+            <div className="flex flex-col gap-[3px] min-w-0">
+              {isoGroups.filter(([, items]) => items.length > 0).map(([greek, items]) => (
+                <div key={greek || 'other'} className="hb-wrap items-center">
+                  {greek && tubulinFamilyChosen.length !== 1 && <span className="hb-label w-2">{greek}</span>}
+                  {items.map(item => (
+                    <button
+                      key={item.value}
+                      type="button"
+                      className="hb-tag hb-tag-pick"
+                      data-on={filters.isotype.includes(item.value) ? '' : undefined}
+                      onClick={() => updateFilter('isotype', toggleInArray(filters.isotype, item.value))}
+                    >
+                      {item.value}
+                      <span className="n">{item.count}</span>
+                    </button>
+                  ))}
                 </div>
-              )}
-              {betaIso.length > 0 && (
-                <div className="flex items-center gap-1">
-                  <span className="text-[7px] text-gray-300 font-medium w-2.5 flex-shrink-0">{'\u03B2'}</span>
-                  <div className="flex flex-wrap gap-px">{renderPills(betaIso)}</div>
-                </div>
-              )}
-              {otherIso.length > 0 && (
-                <div className="flex flex-wrap gap-px">{renderPills(otherIso)}</div>
-              )}
+              ))}
             </div>
-          );
-        })()}
+          </Row>
+        )}
 
-        {/* Ligands / MAPs combined select */}
-        <div>
-          <label className="text-[8px] font-semibold uppercase tracking-wider text-gray-400">Binds Ligands / MAPs</label>
-          <Select
-            mode="multiple"
-            style={{ width: '100%' }}
-            placeholder="Search ligands or MAPs..."
+        <Row label="Binds" top>
+          <MultiPicker
+            className="flex-1"
+            options={combinedOptions}
             value={combinedValue}
             onChange={handleCombinedChange}
-            allowClear
-            size="small"
-            showSearch
-            filterOption={(input, option) =>
-              String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())
-            }
-            optionRender={(option) => {
-              const data = option.data as any;
-              const isMap = String(data.value).startsWith('map:');
-              return (
-                <div className="flex items-center gap-1.5 text-[10px]">
-                  {isMap ? (
-                    <img src="/landing/ligand_icon.svg" alt="" className="w-3 h-3 opacity-40 grayscale" />
-                  ) : (
-                    <span className="w-2 h-2 rounded-full flex-shrink-0"
-                      style={{ backgroundColor: getHexForLigand(String(data.value).replace('lig:', '')) }} />
-                  )}
-                  <span className={`truncate ${isMap ? 'text-violet-600' : ''}`}>{data.label}</span>
-                  {data.count != null && (
-                    <span className="ml-auto text-gray-300 flex-shrink-0">{data.count}</span>
-                  )}
-                </div>
-              );
-            }}
-            tagRender={(props) => {
-              const { label, value, closable, onClose } = props;
-              const isMap = String(value).startsWith('map:');
-              return (
-                <span className={`inline-flex items-center gap-0.5 px-1.5 py-px text-[8px] font-medium rounded-full mr-0.5 my-px border
-                  ${isMap ? 'bg-violet-50 border-violet-200 text-violet-600' : 'bg-emerald-50 border-emerald-200 text-emerald-600'}`}
-                >
-                  {isMap ? formatFamilyLabel(String(value).replace('map:', '')) : String(value).replace('lig:', '')}
-                  {closable && <button onClick={onClose} className="ml-0.5 hover:opacity-70">&times;</button>}
-                </span>
-              );
-            }}
-            options={combinedOptions.map(o => ({ value: o.value, label: o.label, count: o.count }))}
+            placeholder="Any ligand or MAP"
+            searchPlaceholder="Search ligands or MAPs"
           />
-        </div>
+        </Row>
 
-        {/* Source organism + UniProt on one row */}
-        <div className="grid grid-cols-[1fr_120px] gap-1.5">
-          <div>
-            <label className="text-[8px] font-semibold uppercase tracking-wider text-gray-400">Organism</label>
-            <TreeSelect
-              style={{ width: '100%' }}
-              value={filters.sourceTaxa}
-              styles={{ popup: { root: { maxHeight: 400, overflow: 'auto' } } }}
-              placeholder="All species"
-              multiple allowClear treeCheckable
-              showCheckedStrategy={TreeSelect.SHOW_PARENT}
-              treeData={sourceTaxTree ?? []}
-              onChange={(v) => updateFilter('sourceTaxa', v)}
-              size="small" showSearch treeNodeFilterProp="title"
-            />
-          </div>
-          <div>
-            <label className="text-[8px] font-semibold uppercase tracking-wider text-gray-400">UniProt</label>
-            <input
-              type="text"
-              placeholder="P68363"
-              value={filters.uniprot}
-              onChange={e => updateFilter('uniprot', e.target.value)}
-              className="w-full h-[24px] px-1.5 text-[10px] border border-gray-200 rounded bg-white"
-            />
-          </div>
-        </div>
+        <Row label="Organism" top>
+          <TreePicker
+            className="flex-1"
+            tree={sourceTaxTree}
+            value={filters.sourceTaxa}
+            onChange={(v) => updateFilter('sourceTaxa', v)}
+            placeholder="All species"
+          />
+        </Row>
 
-        {/* Annotations: variant type + position */}
-        <Collapsible open={posOpen} onOpenChange={setPosOpen}>
-          <div className="flex items-center gap-1.5">
-            <label className="text-[8px] font-semibold uppercase tracking-wider text-gray-400 flex-shrink-0">Variants</label>
-            <div className="flex gap-px flex-1">
-              {Object.entries(VARIANT_TYPE_STYLE).map(([value, { label, color }]) => {
-                const active = filters.variantType === value;
-                return (
-                  <button
-                    key={value}
-                    onClick={() => updateFilter('variantType', active ? null : value)}
-                    className="flex-1 py-px text-[8px] font-medium rounded transition-colors border"
-                    style={active ? {
-                      borderColor: color,
-                      backgroundColor: `${color}15`,
-                      color: color,
-                    } : {
-                      borderColor: '#f3f4f6',
-                      backgroundColor: 'white',
-                      color: '#d1d5db',
-                    }}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-            <CollapsibleTrigger className="p-0.5 text-gray-300 hover:text-gray-400 transition-colors">
-              <ChevronDown className={`h-2.5 w-2.5 transition-transform ${posOpen ? '' : '-rotate-90'}`} />
-            </CollapsibleTrigger>
-          </div>
-          <CollapsibleContent>
-            <div className="flex items-center gap-1 mt-1">
-              <span className="text-[8px] text-gray-300 w-6 flex-shrink-0">Pos</span>
-              <input type="number" placeholder="Min"
-                value={filters.variantPosMin ?? ''}
-                onChange={e => updateFilter('variantPosMin', e.target.value ? parseInt(e.target.value) : null)}
-                className="flex-1 px-1 py-0.5 text-[9px] border border-gray-200 rounded bg-white h-5" />
-              <span className="text-gray-300 text-[8px]">--</span>
-              <input type="number" placeholder="Max"
-                value={filters.variantPosMax ?? ''}
-                onChange={e => updateFilter('variantPosMax', e.target.value ? parseInt(e.target.value) : null)}
-                className="flex-1 px-1 py-0.5 text-[9px] border border-gray-200 rounded bg-white h-5" />
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
-      </div>
+        <Row label="UniProt">
+          <input
+            type="text"
+            placeholder="P68363"
+            value={filters.uniprot}
+            onChange={e => updateFilter('uniprot', e.target.value)}
+            className="hb-field hb-field-num"
+            style={{ width: 96 }}
+          />
+        </Row>
 
-      {/* ── Column headers ── */}
-      <div className="flex items-center gap-2 px-2 py-1 text-[8px] text-gray-300 uppercase tracking-wider border-b border-gray-50 flex-shrink-0 select-none">
-        <SortableHeader field="pdb" label="PDB" width="w-14" sort={sort} onSort={handleSort} />
-        <SortableHeader field="chain" label="Ch" width="w-5" sort={sort} onSort={handleSort} />
-        <SortableHeader field="family" label="Fam" width="w-6" sort={sort} onSort={handleSort} />
-        <span className="w-16">Isotype</span>
-        <SortableHeader field="organism" label="Organism" width="flex-1 min-w-0" sort={sort} onSort={handleSort} />
-        <span className="w-28">Ligands</span>
-        <SortableHeader field="variants" label="Var" width="w-8 text-right" sort={sort} onSort={handleSort} />
-        <span className="w-6" />
+        <Row label="Variants">
+          <Segmented
+            options={VARIANT_TYPES}
+            value={filters.variantType ?? 'any'}
+            onChange={(v) => updateFilter('variantType', v === 'any' ? null : v)}
+          />
+          <span className="hb-unit ml-1">at positions</span>
+          <input
+            type="number"
+            placeholder="min"
+            value={filters.variantPosMin ?? ''}
+            onChange={e => updateFilter('variantPosMin', e.target.value ? parseInt(e.target.value) : null)}
+            className="hb-field hb-field-num"
+            style={{ width: 48 }}
+          />
+          <span className="hb-dash">{'–'}</span>
+          <input
+            type="number"
+            placeholder="max"
+            value={filters.variantPosMax ?? ''}
+            onChange={e => updateFilter('variantPosMax', e.target.value ? parseInt(e.target.value) : null)}
+            className="hb-field hb-field-num"
+            style={{ width: 48 }}
+          />
+        </Row>
       </div>
 
       {/* ── Results ── */}
-      <div className="flex-1 min-h-0 overflow-y-auto">
+      <div className="hb-scroll">
+        <table className="hb-tt">
+          <colgroup>
+            <col style={{ width: 62 }} /><col style={{ width: 34 }} /><col style={{ width: 40 }} /><col style={{ width: 78 }} />
+            <col /><col style={{ width: 150 }} /><col style={{ width: 44 }} /><col style={{ width: 30 }} />
+          </colgroup>
+          <thead>
+            <tr>
+              <SortableHeader field="pdb" label="PDB" sort={sort} onSort={handleSort} />
+              <SortableHeader field="chain" label="Ch" sort={sort} onSort={handleSort} />
+              <SortableHeader field="family" label="Fam" sort={sort} onSort={handleSort} />
+              <th>Isotype</th>
+              <SortableHeader field="organism" label="Organism" sort={sort} onSort={handleSort} />
+              <th>Ligands</th>
+              <SortableHeader field="variants" label="Var" sort={sort} onSort={handleSort} numeric />
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {sortedRows.map(row => (
+              <PolymerChainRow
+                key={row.chainKey}
+                entity={row.entity}
+                chainId={row.chainId}
+                onSelect={() => onSelectChain(row.entity.parent_rcsb_id, row.chainId, row.entity.family ?? undefined)}
+              />
+            ))}
+          </tbody>
+        </table>
         {isError ? (
-          <p className="text-[10px] text-red-500 text-center py-4">Failed to load</p>
+          <div className="hb-note px-3 py-3" style={{ color: 'var(--hb-bad-ink)' }}>failed to load</div>
         ) : sortedRows.length === 0 && !isFetching ? (
-          <p className="text-[10px] text-gray-400 text-center py-6">No matching chains</p>
-        ) : (
-          sortedRows.map(row => (
-            <PolymerChainRow
-              key={row.chainKey}
-              entity={row.entity}
-              chainId={row.chainId}
-              onSelect={() => onSelectChain(row.entity.parent_rcsb_id, row.chainId, row.entity.family ?? undefined)}
-            />
-          ))
-        )}
-        {isFetching && (
-          <div className="flex justify-center py-3">
-            <Loader2 size={14} className="animate-spin text-gray-300" />
-          </div>
-        )}
+          <div className="hb-note px-3 py-3">no chains match these filters</div>
+        ) : null}
+        {isFetching && <div className="hb-note px-3 py-2">searching</div>}
         {hasMore && !isFetching && (
-          <button onClick={loadMore}
-            className="w-full py-1.5 text-[10px] text-blue-500 hover:text-blue-700 hover:bg-blue-50 rounded">
-            Load more
-          </button>
+          <div className="flex justify-center py-2">
+            <button type="button" onClick={loadMore} className="hb-btn hb-btn-sm">Load more</button>
+          </div>
         )}
       </div>
     </div>
@@ -481,18 +371,21 @@ export function PolymerBrowser({ defaultFamily, alignedChainKeys, onSelectChain 
 // ── Sortable header ──
 
 function SortableHeader({
-  field, label, width, sort, onSort,
+  field, label, sort, onSort, numeric = false,
 }: {
-  field: SortField; label: string; width: string;
-  sort: { field: SortField; dir: SortDir }; onSort: (field: SortField) => void;
+  field: SortField; label: string;
+  sort: { field: SortField; dir: SortDir }; onSort: (field: SortField) => void; numeric?: boolean;
 }) {
   const active = sort.field === field;
   return (
-    <button onClick={() => onSort(field)}
-      className={`${width} flex items-center gap-0.5 hover:text-gray-500 transition-colors ${active ? 'text-gray-500' : ''}`}>
-      {label}
-      {active && (sort.dir === 'asc' ? <ChevronUp size={8} /> : <ChevronDown size={8} />)}
-    </button>
+    <th
+      className={numeric ? 'n' : undefined}
+      onClick={() => onSort(field)}
+      style={{ cursor: 'pointer', userSelect: 'none', color: active ? 'var(--hb-ink-1)' : undefined }}
+      title={`Sort by ${label}`}
+    >
+      {label}{active ? (sort.dir === 'asc' ? ' ▴' : ' ▾') : ''}
+    </th>
   );
 }
 
@@ -501,50 +394,49 @@ function SortableHeader({
 function PolymerChainRow({ entity, chainId, onSelect }: {
   entity: PolypeptideEntitySummary; chainId: string; onSelect: () => void;
 }) {
-  const familyHex = getHexForFamily(entity.family);
   const familyLabel = entity.family
     ? (FAMILY_SYMBOL[entity.family] ?? entity.family.replace('tubulin_', '').replace('map_', ''))
     : '?';
   const organism = entity.src_organism_names?.[0];
   const shortOrganism = organism ? organism.split(' ').slice(0, 2).join(' ') : '';
   const ligands = (entity.ligand_ids ?? []).filter(l => !LIGAND_IGNORE_IDS.has(l));
+  const variants = entity.variant_count ?? 0;
 
   return (
-    <div className="group flex items-center gap-2 px-2 py-1 hover:bg-gray-50 border-b border-gray-50 text-[10px]">
-      <span className="w-14 font-mono font-medium text-gray-700 flex-shrink-0">{entity.parent_rcsb_id}</span>
-      <span className="w-5 font-mono text-gray-500 flex-shrink-0">{chainId}</span>
-      <span className="w-6 text-center font-medium flex-shrink-0" style={{ color: familyHex }}
-        title={entity.family ?? undefined}>{familyLabel}</span>
-      <span className="w-16 text-[9px] text-gray-500 truncate flex-shrink-0" title={entity.isotype ?? undefined}>
-        {entity.isotype ?? ''}</span>
-      <span className="flex-1 min-w-0 text-gray-400 italic truncate" title={organism ?? undefined}>
-        {shortOrganism}</span>
-      <div className="w-28 flex flex-wrap gap-0.5 flex-shrink-0">
-        {ligands.map(lig => (
-          <span key={lig} className="px-1 py-px text-[8px] font-mono rounded border"
-            style={{ borderColor: hexToRgba(getHexForLigand(lig), 0.4), color: getHexForLigand(lig) }}
-            title={lig}>{lig}</span>
-        ))}
-      </div>
-      <span className="w-8 text-right flex-shrink-0">
-        {entity.variant_count != null && entity.variant_count > 0
-          ? <span className="text-orange-400">{entity.variant_count}</span>
-          : <span className="text-gray-200">0</span>}
-      </span>
-      <button onClick={onSelect}
-        className="w-6 h-5 flex items-center justify-center text-gray-300 hover:text-blue-600 hover:bg-blue-50 rounded opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0"
-        title={`Align ${entity.parent_rcsb_id}:${chainId}`}>
-        <Plus size={11} />
-      </button>
-    </div>
+    <tr className="group" style={{ cursor: 'default' }}>
+      <td className="id">{entity.parent_rcsb_id}</td>
+      <td>{chainId}</td>
+      <td title={entity.family ?? undefined}>
+        <span className="inline-flex items-center gap-1">
+          <span className="hb-pip" style={{ background: getHexForFamily(entity.family) }} />
+          {familyLabel}
+        </span>
+      </td>
+      <td title={entity.isotype ?? undefined}>{entity.isotype ?? <span className="dim">{'—'}</span>}</td>
+      <td className="o" title={organism ?? undefined}>{shortOrganism}</td>
+      <td>
+        <span className="hb-wrap flex-nowrap">
+          {ligands.slice(0, 3).map(lig => (
+            <span key={lig} className="hb-tag" title={lig}>
+              <span className="hb-pip" style={{ background: getHexForLigand(lig) }} />
+              {lig}
+            </span>
+          ))}
+          {ligands.length > 3 && <span className="hb-tag" title={ligands.slice(3).join(', ')}><span className="n">+{ligands.length - 3}</span></span>}
+        </span>
+      </td>
+      <td className="n">{variants > 0 ? variants : <span className="dim">0</span>}</td>
+      <td>
+        <button
+          type="button"
+          onClick={onSelect}
+          className="hb-icon-btn opacity-0 group-hover:opacity-100 focus:opacity-100"
+          style={{ width: 17, height: 17 }}
+          title={`Align ${entity.parent_rcsb_id}:${chainId}`}
+        >
+          <Plus size={11} strokeWidth={1.5} />
+        </button>
+      </td>
+    </tr>
   );
-}
-
-function hexToRgba(hex: string, alpha: number): string {
-  const clean = hex.replace('#', '');
-  const r = parseInt(clean.substring(0, 2), 16);
-  const g = parseInt(clean.substring(2, 4), 16);
-  const b = parseInt(clean.substring(4, 6), 16);
-  if (isNaN(r) || isNaN(g) || isNaN(b)) return `rgba(128,128,128,${alpha})`;
-  return `rgba(${r},${g},${b},${alpha})`;
 }

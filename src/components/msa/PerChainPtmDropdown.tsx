@@ -220,17 +220,11 @@ export function PerChainPtmDropdown({ chainKey }: Props) {
         onMouseDown={e => e.stopPropagation()}
         onClick={handleOpen}
         title={`PTMs for ${speciesLabel}${enabledCount > 0 ? ` (${enabledCount} on)` : ''}`}
-        style={{ position: 'relative', zIndex: 5 }}
-        className={`
-          flex-shrink-0 h-4 px-1 inline-flex items-center gap-0.5
-          text-[9px] leading-none rounded transition-colors cursor-pointer
-          ${enabledCount > 0
-            ? 'bg-green-100 text-green-700 hover:bg-green-200'
-            : 'text-gray-500 hover:text-gray-800 hover:bg-gray-100'}
-        `}
+        className="hb-tag hb-tag-pick"
+        style={{ lineHeight: '12px' }}
+        data-on={enabledCount > 0 || open ? '' : undefined}
       >
-        <span>PTMs</span>
-        <span className="font-mono text-[11px] leading-none">+</span>
+        PTM +
       </button>
 
       {open && pos && typeof document !== 'undefined' && createPortal(
@@ -239,41 +233,38 @@ export function PerChainPtmDropdown({ chainKey }: Props) {
           onClick={e => e.stopPropagation()}
           onMouseDown={e => e.stopPropagation()}
           style={{ position: 'fixed', top: pos.top, left: pos.left, zIndex: 9999, width: PANEL_W }}
-          className="bg-white border border-gray-200 rounded shadow-lg text-[10px] select-none"
+          className="hb-pop select-none"
         >
-          {/* Drag handle + header pills + close */}
+          {/* Head: drag it to move the panel. Whose PTMs these are, then close. */}
           <div
             onMouseDown={startDrag}
-            className="flex items-center gap-1.5 px-1.5 py-1 border-b border-gray-100 bg-gray-50 cursor-grab active:cursor-grabbing"
+            className="hb-sec-head px-[9px] pt-1.5 pb-1 cursor-grab active:cursor-grabbing"
+            style={{ alignItems: 'flex-start' }}
           >
-            <GripHorizontal size={11} className="text-gray-300 flex-shrink-0" />
-            <span className="text-[9px] uppercase tracking-wider text-gray-400 flex-shrink-0">PTMs for</span>
-            <div className="flex flex-wrap gap-1 flex-1 min-w-0">
+            <GripHorizontal size={11} strokeWidth={1.5} className="flex-shrink-0 mt-[2px]" style={{ color: 'var(--hb-ink-4)' }} />
+            <span className="hb-sec-title">PTMs for</span>
+            <div className="hb-wrap flex-1">
               {orderedIncluded.length === 0 ? (
-                <span className="italic text-gray-400 text-[10px]">No species selected</span>
+                <span className="hb-label" style={{ color: 'var(--hb-ink-4)' }}>no species chosen</span>
               ) : (
                 orderedIncluded.map(tid => {
                   const isOwn = tid === chainTaxId;
                   return (
                     <span
                       key={tid}
-                      className={`
-                        inline-flex items-center gap-0.5 px-1 py-px rounded
-                        border text-[9px] leading-none
-                        ${isOwn
-                          ? 'border-green-300 bg-green-50 text-green-700'
-                          : 'border-gray-200 bg-white text-gray-700'}
-                      `}
+                      className="hb-tag normal-case"
+                      style={{ fontStyle: 'italic', ...(isOwn ? { borderColor: 'var(--hb-accent)', background: 'var(--hb-chip-on)', color: 'var(--hb-ink-1)' } : null) }}
                       title={isOwn ? "This chain's source organism" : undefined}
                     >
                       {taxIdToName.get(tid) ?? `taxid ${tid}`}
                       <button
                         type="button"
+                        className="x"
+                        onMouseDown={e => e.stopPropagation()}
                         onClick={() => removeSpecies(tid)}
-                        className="ml-0.5 text-gray-300 hover:text-red-500"
                         title="Remove species"
                       >
-                        <X size={9} />
+                        {'×'}
                       </button>
                     </span>
                   );
@@ -282,59 +273,58 @@ export function PerChainPtmDropdown({ chainKey }: Props) {
             </div>
             <button
               type="button"
+              onMouseDown={e => e.stopPropagation()}
               onClick={() => setOpen(false)}
-              className="flex-shrink-0 w-4 h-4 inline-flex items-center justify-center rounded text-gray-400 hover:text-gray-700 hover:bg-gray-100"
+              className="hb-icon-btn"
+              style={{ width: 16, height: 16 }}
               title="Close"
             >
-              <X size={10} />
+              <X size={10} strokeWidth={1.5} />
             </button>
           </div>
 
-          {/* Groups + search */}
-          <div className="px-1.5 py-1 border-b border-gray-100 flex items-center gap-1.5">
-            <div className="flex flex-wrap gap-1 flex-shrink-0">
-              {(Object.keys(SPECIES_GROUPS) as Array<keyof typeof SPECIES_GROUPS>).map(key => {
-                const g = SPECIES_GROUPS[key];
-                const memberCount = g.taxIds.filter(t => includedSet.has(t)).length;
-                const allIn = memberCount === g.taxIds.length;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => toggleGroup(key)}
-                    title={allIn ? `Remove all ${g.label.toLowerCase()}` : `Add all ${g.label.toLowerCase()}`}
-                    className={`
-                      px-1.5 py-px rounded border text-[9px] leading-tight transition-colors
-                      ${allIn
-                        ? 'bg-blue-100 border-blue-300 text-blue-700 hover:bg-blue-200'
-                        : 'bg-white border-gray-300 text-gray-600 hover:bg-gray-50'}
-                    `}
-                  >
-                    {g.label}{memCountLabel(memberCount, g.taxIds.length)}
-                  </button>
-                );
-              })}
-            </div>
+          {/* Add species: whole groups, or one by name */}
+          <div className="px-[9px] py-1 border-t border-b border-hb-line flex items-center gap-1.5">
+            <span className="hb-label">Add</span>
+            {(Object.keys(SPECIES_GROUPS) as Array<keyof typeof SPECIES_GROUPS>).map(key => {
+              const g = SPECIES_GROUPS[key];
+              const memberCount = g.taxIds.filter(t => includedSet.has(t)).length;
+              const allIn = memberCount === g.taxIds.length;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => toggleGroup(key)}
+                  title={allIn ? `Remove all ${g.label.toLowerCase()}` : `Add all ${g.label.toLowerCase()}`}
+                  className="hb-tag hb-tag-pick"
+                  data-on={allIn ? '' : undefined}
+                >
+                  {g.label}
+                  {memberCount > 0 && !allIn && <span className="n">{memberCount}/{g.taxIds.length}</span>}
+                </button>
+              );
+            })}
             <div className="flex-1 min-w-0 relative">
               <input
                 type="text"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
                 onMouseDown={e => e.stopPropagation()}
-                placeholder="Add species…"
-                className="w-full px-1.5 py-0.5 border border-gray-200 rounded text-[10px] focus:outline-none focus:border-gray-400"
+                placeholder="a species by name"
+                className="hb-field w-full"
               />
               {searchQuery.trim() !== '' && (
-                <div className="absolute left-0 right-0 top-full mt-px max-h-[140px] overflow-y-auto bg-white border border-gray-200 rounded shadow-sm z-10">
+                <div className="hb-pop hb-menu absolute left-0 right-0 top-full mt-[3px] z-10" style={{ maxHeight: 140 }}>
                   {availableSpecies.length === 0 ? (
-                    <div className="px-1.5 py-1 text-[9px] text-gray-400 italic">No matches</div>
+                    <div className="hb-note px-[9px] py-1">nothing matches</div>
                   ) : (
                     availableSpecies.slice(0, 50).map(s => (
                       <button
                         key={s.taxId}
                         type="button"
                         onClick={() => { addSpecies(s.taxId); setSearchQuery(''); }}
-                        className="block w-full text-left px-1.5 py-0.5 text-[10px] text-gray-700 hover:bg-gray-50"
+                        className="hb-opt"
+                        style={{ fontStyle: 'italic' }}
                       >
                         {s.name}
                       </button>
@@ -345,47 +335,43 @@ export function PerChainPtmDropdown({ chainKey }: Props) {
             </div>
           </div>
 
-          {/* Aggregated PTM type list (two columns) */}
+          {/* The PTM types found for those species, in two columns. A checked type gets a track. */}
           {typeGroups.length > 0 ? (
-            <div className="grid grid-cols-2 gap-x-2 px-1 py-1 max-h-[220px] overflow-y-auto">
+            <div className="hb-menu grid grid-cols-2 gap-x-1" style={{ maxHeight: 220 }}>
               {[typeColumns.left, typeColumns.right].map((col, ci) => (
                 <div key={ci} className="flex flex-col">
                   {col.map(([modType, count]) => {
                     const color = resolveModificationColor(modOverrides, modType);
                     const isVisible = visibleSet.has(modType);
                     return (
-                      <label
+                      <button
                         key={modType}
-                        className="flex items-center gap-1.5 px-1 py-0.5 hover:bg-gray-50 cursor-pointer rounded"
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isVisible}
+                        className="hb-opt"
+                        data-on={isVisible ? '' : undefined}
+                        onClick={() => dispatch(toggleModificationType({ chainKey, modType }))}
                       >
-                        <input
-                          type="checkbox"
-                          checked={isVisible}
-                          onChange={() => dispatch(toggleModificationType({ chainKey, modType }))}
-                          className="w-3 h-3 rounded"
-                          style={{ accentColor: color }}
-                        />
-                        <span
-                          className="w-1.5 h-1.5 rounded-full flex-shrink-0"
-                          style={{ backgroundColor: color }}
-                        />
-                        <span className="text-[10px] text-gray-700 flex-1 truncate">
+                        <span className="hb-opt-check" />
+                        <span className="hb-sw" style={{ backgroundColor: color }} />
+                        <span className="min-w-0 overflow-hidden text-ellipsis">
                           {modType.charAt(0).toUpperCase() + modType.slice(1)}
                         </span>
-                        <span className="text-[9px] text-gray-400 tabular-nums">{count}</span>
-                      </label>
+                        <span className="n">{count}</span>
+                      </button>
                     );
                   })}
                 </div>
               ))}
             </div>
           ) : (
-            <div className="px-1.5 py-2 text-[9px] text-gray-400 italic leading-snug">
+            <div className="hb-note px-[9px] py-2" style={{ lineHeight: 1.45, whiteSpace: 'normal' }}>
               {!data
-                ? 'Loading annotations…'
+                ? 'loading annotations'
                 : includedTaxIds.length === 0
-                  ? 'Pick a species above (or a group) to surface PTMs.'
-                  : `No PTMs reported for ${speciesLabel} in the Morisette dataset. Try selecting adjacent species above.`}
+                  ? 'pick a species above (or a group) to surface PTMs'
+                  : `no PTMs reported for ${speciesLabel} in the Morisette dataset; try adjacent species`}
             </div>
           )}
         </div>,
@@ -393,9 +379,4 @@ export function PerChainPtmDropdown({ chainKey }: Props) {
       )}
     </>
   );
-}
-
-function memCountLabel(n: number, total: number): string {
-  if (n === 0) return '';
-  return n === total ? ' ✓' : ` (${n}/${total})`;
 }

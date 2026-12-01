@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Loader2 } from 'lucide-react';
+import { Row, SectionHead } from '@/components/harbor/controls';
 import { useChainAlignment } from '@/hooks/useChainAlignment';
 import { useGetStructureProfileQuery } from '@/store/tubxz_api';
 import { useAppStore } from '@/store/store';
@@ -122,40 +122,43 @@ export function AlignStructureForm({
   };
 
   return (
-    <form onSubmit={handleSubmit} className="p-2 bg-gray-50 rounded space-y-2">
-      <div className="flex gap-2">
+    <form onSubmit={handleSubmit} className="hb-sec px-3 py-2.5" style={{ maxWidth: 420 }}>
+      <SectionHead title="A structure and one of its chains" />
+      <Row label="PDB ID">
         <input
           type="text"
-          placeholder="PDB ID"
+          placeholder="1JFF"
           value={sourcePdbId}
           onChange={e => setSourcePdbId(e.target.value)}
-          className="flex-1 px-2 py-1 text-xs border rounded"
+          className="hb-field hb-field-num"
+          style={{ width: 96 }}
           disabled={loading}
+          autoFocus
         />
+      </Row>
+      <Row label="Chain">
         <input
           type="text"
-          placeholder="Chain"
+          placeholder="B"
           value={sourceChainId}
           onChange={e => setSourceChainId(e.target.value)}
-          className="w-16 px-2 py-1 text-xs border rounded"
+          className="hb-field hb-field-num"
+          style={{ width: 48 }}
           disabled={loading}
         />
-      </div>
-      {error && <p className="text-[10px] text-red-500 leading-tight">{error}</p>}
-      <div className="flex gap-2">
+        <span className="hb-unit">auth_asym_id, case as in the entry</span>
+      </Row>
+      {loading && <div className="hb-note">superposing and aligning</div>}
+      {error && <div className="hb-note" style={{ color: 'var(--hb-bad-ink)' }}>{error}</div>}
+      <div className="flex gap-1.5 mt-1">
         <button
           type="submit"
           disabled={loading || !sourcePdbId.trim() || !sourceChainId.trim()}
-          className="flex-1 px-2 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50 flex items-center justify-center gap-1"
+          className="hb-btn hb-btn-accent"
         >
-          {loading ? <Loader2 size={12} className="animate-spin" /> : 'Align'}
+          Align
         </button>
-        <button
-          type="button"
-          onClick={onClose}
-          disabled={loading}
-          className="px-2 py-1 text-xs bg-gray-200 rounded hover:bg-gray-300"
-        >
+        <button type="button" onClick={onClose} disabled={loading} className="hb-btn">
           Cancel
         </button>
       </div>
