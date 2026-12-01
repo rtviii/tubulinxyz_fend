@@ -23,6 +23,13 @@ module.exports = {
   			sm: 'calc(var(--radius) - 4px)'
   		},
   		colors: {
+  			// Harbor Mono tokens (src/app/globals.css): bg-hb-page, text-hb-ink-3, border-hb-line, ...
+  			hb: Object.fromEntries([
+  				'page', 'desk', 'rail', 'rail-line', 'rail-on', 'card-line', 'panel-line', 'hover', 'cap', 'line', 'row-line',
+  				'head-rule', 'ink-1', 'ink-2', 'ink-3', 'ink-4', 'icon', 'label-ink', 'th-ink', 'accent', 'head-accent',
+  				'seg-on', 'chip-on', 'field-line', 'field-hover', 'field-focus', 'field-bg', 'check-line', 'btn-line',
+  				'btn-ink', 'btn-accent', 'btn-accent-hover', 'tag', 'tag-line', 'tag-ink', 'ok', 'warn', 'bad', 'bad-ink',
+  			].map((k) => [k, `var(--hb-${k})`])),
   			background: 'hsl(var(--background))',
   			foreground: 'hsl(var(--foreground))',
   			card: {
