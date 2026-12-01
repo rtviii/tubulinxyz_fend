@@ -9,6 +9,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { AssistantResult } from '@/components/assistant/types';
 import { API_BASE_URL } from '@/config';
 import { logQuery } from '@/lib/queryLog';
+import { assistantProfileField } from '@/lib/assistantModel';
 
 export type AssistantNote = { kind: 'error' | 'clarify'; message: string } | null;
 
@@ -45,10 +46,15 @@ export function useLandingAssistant() {
         headers: { 'content-type': 'application/json' },
         // The demo viewer's identity + chains travel in page_context so the
         // backend can ground residues onto the demo and offer demo-safe actions.
-        body: JSON.stringify({ text: trimmed, page_context: { page: 'landing', ...pageContextExtra } }),
+        body: JSON.stringify({ text: trimmed, page_context: { page: 'landing', ...pageContextExtra }, ...assistantProfileField() }),
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
+      if (resp.status === 429) {
+        // nginx rate limit on the LLM endpoints (amber, not a red error).
+        setNote({ kind: 'clarify', message: 'The assistant is getting a lot of questions right now. Please try again in a minute.' });
+        return;
+      }
       if (!resp.ok) {
         const body = await resp.text().catch(() => '');
         setNote({ kind: 'error', message: `HTTP ${resp.status}: ${body.slice(0, 200)}` });

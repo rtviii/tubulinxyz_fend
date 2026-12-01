@@ -8,8 +8,8 @@ import LandingViewer from '@/app/landing/LandingViewer';
 import { useExistingInstance } from '@/components/molstar/services/MolstarInstanceManager';
 import { LANDING_DEMOS, DEMO_CATEGORY_LABELS, type DemoCategory, type DemoResult } from '@/app/landing/demos';
 import { DemoExplanationCard, type DemoExplanation } from '@/app/landing/DemoExplanationCard';
-import { AppPill, PillDivider } from '@/components/ui/AppPill';
-import { GlobalNav } from '@/components/ui/GlobalNav';
+import { Segmented } from '@/components/harbor/controls';
+import { buildStructureUrl } from '@/lib/url_state';
 import { useLandingAssistant } from '@/app/landing/useLandingAssistant';
 import { LandingChatInput, ThinkingShimmer } from '@/app/landing/LandingChatInput';
 import { AssistantResultsPanel } from '@/components/assistant/AssistantResultsPanel';
@@ -51,6 +51,11 @@ const DEMO_PAGE_CONTEXT = {
   ],
 };
 
+// Where the header's Easy / Expert entry points go: the featured heterodimer
+// (as the nav pill's GlobalNav did before the rail replaced it).
+const EASY_HREF = buildStructureUrl(DEMO_RCSB_ID, { mode: 'structure' });
+const EXPERT_HREF = buildStructureUrl(DEMO_RCSB_ID, { mode: 'monomer', chain: 'A' });
+
 // Group demos by category for the Explore dropdown.
 const DEMOS_BY_CATEGORY = LANDING_DEMOS.reduce((acc, demo) => {
   (acc[demo.category] ??= []).push(demo);
@@ -61,7 +66,12 @@ const INSTITUTION_LOGOS = [
   { href: 'https://institut-curie.org', src: '/landing/Logo_Curie.png', alt: 'Institut Curie' },
   { href: 'https://www.psi.ch', src: '/landing/PSI-Logo.png', alt: 'Paul Scherrer Institute' },
   { href: 'https://www.birkbeck.ac.uk', src: '/landing/birkbeck_log.png', alt: 'Birkbeck, University of London' },
+  { href: 'https://www.utia.cas.cz', src: '/landing/utia_logo.png', alt: 'UTIA, Czech Academy of Sciences' },
 ];
+
+// The assistant's language models run on e-INFRA CZ (CERIT-SC). Showing this
+// acknowledgement is a condition of that access; keep it with the logos.
+const LLM_PROVIDER_LOGO = { href: 'https://www.e-infra.cz', src: '/landing/einfracz.svg', alt: 'e-INFRA CZ' };
 
 const TOOL_LOGOS = [
   { href: 'https://www.rcsb.org', src: '/landing/pdb_logo.png', alt: 'RCSB PDB' },
@@ -156,67 +166,81 @@ export default function Page() {
     else if (target === 'lattice') setActiveTab(1);
   }, [activeDemo, heterodimer, lattice]);
 
+  // The public face of the Harbor look: the same tokens and faces as the app, but roomy. One
+  // page-coloured sheet, a centred column, hairlines instead of fills, and the assistant's prompt
+  // line as the one thing asking to be used. Navigation is the rail (app/layout.tsx).
   return (
-    <div className="h-[100dvh] flex flex-col bg-white overflow-hidden">
-      {/* ---- Top-left: wordmark + nav ---- */}
-      <header className="shrink-0 flex items-center gap-4 px-6 pt-4 pb-1">
+    <div className="h-full min-h-[620px] flex flex-col bg-hb-page text-hb-ink-2 overflow-hidden">
+      {/* ---- Top: wordmark, and the ways in ---- */}
+      <header className="shrink-0 flex items-center gap-6 px-8 pt-5 pb-2">
         <Link href="/" className="flex items-baseline leading-none select-none">
-          <span className="text-[22px] font-medium tracking-[-0.02em] text-slate-900">tubulin</span>
-          <span className="text-[15px] font-mono font-light text-slate-400 ml-[1px]">.xyz</span>
+          <span className="text-hb-ink-1" style={{ font: '600 25px/1 var(--hb-cond)', letterSpacing: '.005em' }}>tubulin</span>
+          <span className="font-mono text-[14px] text-hb-ink-4 ml-[1px]">.xyz</span>
         </Link>
-        <AppPill>
-          <GlobalNav />
-        </AppPill>
+        <nav className="ml-auto flex items-center gap-1.5">
+          <Link href="/structures" className="hb-btn inline-flex items-center" title="Browse the tubulin structure catalogue">
+            Structures catalogue
+          </Link>
+          <Link href={EASY_HREF} className="hb-btn inline-flex items-center" title="Open a featured structure in easy mode">
+            Easy mode
+          </Link>
+          <Link href={EXPERT_HREF} className="hb-btn inline-flex items-center" title="Open a featured structure in expert (chain) mode">
+            Expert mode
+          </Link>
+        </nav>
       </header>
 
-      {/* ---- Main: structure stage on top, chatbox below ---- */}
-      <main className="flex-1 min-h-0 flex flex-col px-6 pt-[2vh]">
+      {/* ---- Main: structure stage on top, prompt line below ---- */}
+      <main className="flex-1 min-h-0 flex flex-col px-8 pt-[1.5vh]">
         {/* Stage: structure (hero) + assistant reply sliding in beside it.
-            Fixed height (not flex-1) so the structure sits high and the chatbox
+            Fixed height (not flex-1) so the structure sits high and the prompt
             keeps a gap above the footer. Narrow + centered when idle, widening
             to use the full width once a reply is open. */}
         <div
-          className="shrink-0 w-full mx-auto flex items-stretch gap-5 transition-[max-width,height] duration-500 ease-out"
-          style={{ maxWidth: replyOpen ? '1400px' : '840px', height: replyOpen ? '74vh' : '56vh' }}
+          className="shrink-0 w-full mx-auto flex items-stretch gap-6 transition-[max-width,height] duration-500 ease-out"
+          style={{ maxWidth: replyOpen ? '1400px' : '840px', height: replyOpen ? '72vh' : '54vh' }}
         >
           {/* Reply pane — grows in from the left when active */}
           <div
             className={`relative min-w-0 transition-all duration-500 ease-out overflow-hidden
               ${replyOpen ? 'basis-1/2 opacity-100' : 'basis-0 opacity-0 pointer-events-none'}`}
           >
-            {/* Grayish inset that appears as soon as thinking starts: shimmer
-                skeleton first, then the answer/tables/entity chips. Scrolls
-                internally, with an always-reachable close that resets the page. */}
-            <div className="h-full rounded-xl border border-slate-200/70 bg-slate-50/70 overflow-y-auto p-3">
+            {/* The one box on the page: a hairline frame that appears as soon as
+                thinking starts (placeholder lines first, then the answer / tables /
+                offers). Scrolls internally, with an always-reachable close that
+                resets the page. */}
+            <div className="h-full rounded-[3px] border border-hb-panel-line overflow-y-auto [scrollbar-width:thin]">
               {assistant.response && (
-                <div className="sticky top-0 z-10 -mx-3 -mt-3 mb-2.5 px-3 py-1.5 flex items-center justify-between
-                                bg-slate-50/85 backdrop-blur-sm border-b border-slate-200/60">
-                  <span className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Answer</span>
+                <div className="hb-sec-head sticky top-0 z-10 px-4 pt-2.5 pb-2 bg-hb-page">
+                  <span className="hb-sec-title">Answer</span>
+                  <span className="hb-sec-rule" />
                   <button
                     onClick={assistant.dismiss}
                     title="Close and return to the home view"
-                    className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-700 transition-colors"
+                    className="hb-btn hb-btn-sm inline-flex items-center gap-1"
                   >
-                    <X size={12} /> Close
+                    <X size={10} strokeWidth={1.5} /> Close
                   </button>
                 </div>
               )}
-              {assistant.loading && !assistant.response && <ThinkingShimmer />}
-              {assistant.response && (
-                <AssistantResultsPanel
-                  embedded
-                  hideDismiss
-                  response={assistant.response}
-                  question={assistant.lastQuestion}
-                  onDismiss={assistant.dismiss}
-                  instance={heterodimer}
-                  demo={{ rcsbId: DEMO_RCSB_ID, chainIds: DEMO_CHAIN_IDS }}
-                />
-              )}
+              <div className={`px-4 pb-4 ${assistant.response ? 'pt-1' : 'pt-4'}`}>
+                {assistant.loading && !assistant.response && <ThinkingShimmer />}
+                {assistant.response && (
+                  <AssistantResultsPanel
+                    embedded
+                    hideDismiss
+                    response={assistant.response}
+                    question={assistant.lastQuestion}
+                    onDismiss={assistant.dismiss}
+                    instance={heterodimer}
+                    demo={{ rcsbId: DEMO_RCSB_ID, chainIds: DEMO_CHAIN_IDS }}
+                  />
+                )}
+              </div>
             </div>
           </div>
 
-          {/* Structure pane — feathered, borderless. Bottom-right holds the
+          {/* Structure pane — feathered, frameless. Bottom-right holds the
               per-demo annotation card stacked above a compact control cluster. */}
           <div className="relative flex-1 min-w-0">
             {STRUCTURES.map((s, idx) => {
@@ -247,39 +271,27 @@ export default function Page() {
                 />
               )}
 
-              <AppPill>
+              <div className="flex items-center gap-1.5">
                 {/* Dimer / Lattice switch */}
-                {STRUCTURES.map((s, idx) => {
-                  const isActive = activeTab === idx;
-                  return (
-                    <button
-                      key={s.pdbId}
-                      type="button"
-                      onClick={() => setActiveTab(idx)}
-                      title={s.type}
-                      className={`px-2.5 py-1 rounded-full leading-none transition-colors
-                        ${isActive ? 'bg-slate-100 text-slate-800 font-semibold' : 'text-slate-400 hover:text-slate-600 hover:bg-slate-50'}`}
-                    >
-                      {s.tab}
-                    </button>
-                  );
-                })}
+                <Segmented
+                  options={STRUCTURES.map((s, idx) => ({ value: String(idx), label: s.tab, title: s.type }))}
+                  value={String(activeTab)}
+                  onChange={(v) => setActiveTab(Number(v))}
+                />
                 <Link
                   href={`/structures/${STRUCTURES[activeTab].pdbId}`}
                   title={`Open ${STRUCTURES[activeTab].pdbId}`}
-                  className="grid place-items-center w-6 h-6 rounded-full text-slate-300 hover:text-slate-700 hover:bg-slate-50 transition-colors"
+                  className="hb-icon-btn"
                 >
-                  <ArrowUpRight size={12} />
+                  <ArrowUpRight size={13} strokeWidth={1.5} />
                 </Link>
-
-                <PillDivider />
 
                 {/* Spin / Pause */}
                 <button
                   onClick={() => setSpinning(v => !v)}
                   type="button"
                   title={spinning ? 'Pause rotation' : 'Resume rotation'}
-                  className="grid place-items-center w-6 h-6 rounded-full text-slate-500 hover:text-slate-700 hover:bg-slate-50 transition-colors"
+                  className="hb-icon-btn"
                 >
                   {spinning ? (
                     <svg width="10" height="10" viewBox="0 0 14 14" fill="currentColor">
@@ -293,43 +305,36 @@ export default function Page() {
                   )}
                 </button>
 
-                <PillDivider />
-
-                {/* Explore demos — collapses upward */}
+                {/* Explore demos — opens upward */}
                 <div className="relative" ref={demoRef}>
                   <button
                     onClick={() => setDemoOpen(v => !v)}
                     type="button"
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full leading-none transition-colors
-                      ${activeDemo
-                        ? 'bg-slate-100 text-slate-700 font-medium'
-                        : 'text-slate-500 hover:text-slate-700 hover:bg-slate-50'
-                      }`}
+                    className="hb-btn hb-btn-sm inline-flex items-center gap-1"
+                    style={activeDemo ? { borderColor: 'var(--hb-accent)', background: 'var(--hb-chip-on)' } : undefined}
                   >
                     Demos
-                    <ChevronDown size={11} className={`transition-transform ${demoOpen ? '' : 'rotate-180'}`} />
+                    <ChevronDown size={10} strokeWidth={1.5} className={`transition-transform ${demoOpen ? '' : 'rotate-180'}`} />
                   </button>
 
                   {demoOpen && (
-                    <div className="absolute bottom-full right-0 mb-2 w-56 rounded-xl border border-slate-200/60
-                                    bg-white/95 backdrop-blur shadow-lg z-50 py-1 text-[11px] max-h-[50vh] overflow-y-auto">
+                    <div className="hb-pop hb-menu absolute bottom-full right-0 mb-1.5 w-60 z-50" style={{ maxHeight: '50vh' }}>
                       {(Object.entries(DEMOS_BY_CATEGORY) as [DemoCategory, typeof LANDING_DEMOS][]).map(
                         ([category, demos]) => (
                           <div key={category}>
-                            <div className="px-3 pt-2 pb-1 text-[9px] font-semibold text-slate-400 uppercase tracking-wider">
+                            <div className="hb-label px-[9px] pt-2 pb-1">
                               {DEMO_CATEGORY_LABELS[category]}
                             </div>
                             {demos.map(demo => (
                               <button
                                 key={demo.id}
                                 onClick={() => runDemo(demo.id)}
-                                className={`w-full text-left px-3 py-1.5 flex items-center justify-between
-                                           hover:bg-slate-50 transition-colors
-                                           ${activeDemo === demo.id ? 'text-slate-800 bg-slate-50' : 'text-slate-600'}`}
+                                className="hb-opt"
+                                data-cur={activeDemo === demo.id ? '' : undefined}
                               >
-                                <span className="font-medium">{demo.label}</span>
+                                <span className="min-w-0 overflow-hidden text-ellipsis">{demo.label}</span>
                                 {demo.target && (
-                                  <span className="text-[9px] text-slate-400 font-mono">{demo.target}</span>
+                                  <span className="n">{demo.target}</span>
                                 )}
                               </button>
                             ))}
@@ -339,17 +344,19 @@ export default function Page() {
                     </div>
                   )}
                 </div>
-              </AppPill>
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Chatbox — sits below the structure, with room above the footer */}
-        <div className="shrink-0 w-full max-w-2xl mx-auto mt-4">
+        {/* Prompt line — sits below the structure, with room above the footer */}
+        <div className="shrink-0 w-full max-w-2xl mx-auto mt-5">
           {!replyOpen && (
-            <div className="mb-2.5 text-center">
-              <h2 className="text-[15px] font-semibold text-slate-700">Ask the tubulin assistant</h2>
-              <p className="mt-0.5 text-[12px] text-slate-400 font-light">
+            <div className="mb-3 text-center">
+              <h2 className="text-hb-ink-1" style={{ font: '600 21px/1.2 var(--hb-cond)', letterSpacing: '.005em' }}>
+                Ask the tubulin assistant
+              </h2>
+              <p className="mt-1 text-[13px] leading-[1.45] text-hb-ink-3">
                 Find structures, binding sites, ligands and mutations in plain language.
               </p>
             </div>
@@ -367,8 +374,8 @@ export default function Page() {
       </main>
 
       {/* ---- Footer: logos · acknowledgement · developer credit ---- */}
-      <footer className="shrink-0 border-t border-slate-100">
-        <div className="max-w-[1400px] mx-auto px-6 py-2 flex items-center justify-between gap-6">
+      <footer className="shrink-0 border-t border-hb-line">
+        <div className="max-w-[1400px] mx-auto px-8 py-2.5 flex items-center justify-between gap-6">
           <div className="flex items-center gap-5">
             {INSTITUTION_LOGOS.map(logo => (
               <a key={logo.src} href={logo.href} target="_blank" rel="noopener noreferrer">
@@ -376,31 +383,45 @@ export default function Page() {
                        className="h-7 w-auto grayscale opacity-60 hover:grayscale-0 hover:opacity-100 transition-all" />
               </a>
             ))}
-            <div className="w-px h-6 bg-slate-200" />
+            <div className="w-px h-6 bg-hb-line" />
             {TOOL_LOGOS.map(logo => (
               <a key={logo.src} href={logo.href} target="_blank" rel="noopener noreferrer">
                 <Image src={logo.src} alt={logo.alt} width={120} height={40}
                        className="h-5 w-auto grayscale opacity-50 hover:grayscale-0 hover:opacity-100 transition-all" />
               </a>
             ))}
+            <div className="w-px h-6 bg-hb-line" />
+            <a href={LLM_PROVIDER_LOGO.href} target="_blank" rel="noopener noreferrer"
+               title="Language models provided by e-INFRA CZ (CERIT-SC)">
+              <Image src={LLM_PROVIDER_LOGO.src} alt={LLM_PROVIDER_LOGO.alt} width={159} height={60}
+                     className="h-6 w-auto grayscale opacity-60 hover:grayscale-0 hover:opacity-100 transition-all" />
+            </a>
           </div>
 
           <div className="text-right leading-relaxed">
-            <p className="text-[9px] text-slate-400">
+            <p className="text-[10px] text-hb-ink-3">
               Developed by{' '}
               <a href={ARTEM_LINK} target="_blank" rel="noopener noreferrer"
-                 className="hover:text-slate-600 underline-offset-2 hover:underline">
+                 className="hover:text-hb-ink-1 underline-offset-2 hover:underline">
                 Artem Kushner
               </a>
               , Maxim Igaev, Michel Steinmetz &amp; Carsten Janke.
               <a href={`mailto:${CONTACT_EMAIL}`}
-                 className="inline-flex items-center gap-0.5 ml-1.5 align-middle hover:text-slate-600"
+                 className="inline-flex items-center gap-0.5 ml-1.5 align-middle hover:text-hb-ink-1"
                  title="Get in touch">
                 <Mail size={10} />
                 Get in touch
               </a>
             </p>
-            <p className="text-[9px] text-slate-300">
+            <p className="text-[10px] text-hb-ink-3">
+              The assistant&apos;s language models are provided by{' '}
+              <a href={LLM_PROVIDER_LOGO.href} target="_blank" rel="noopener noreferrer"
+                 className="hover:text-hb-ink-1 underline-offset-2 hover:underline">
+                e-INFRA CZ
+              </a>
+              {' '}(CERIT-SC), whom we thank for the access.
+            </p>
+            <p className="text-[10px] text-hb-ink-4">
               Built with structural data from the Protein Data Bank. Content licensed under CC BY 4.0.
             </p>
           </div>

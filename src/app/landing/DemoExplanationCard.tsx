@@ -87,15 +87,9 @@ const BOND_LABEL_OVERRIDES = {
   attachment: 'middle-right',
 };
 
-/** Small colored dot for chain identity */
+/** A pip in the chain's colour, as Mol* draws it */
 function ChainDot({ chainId, color }: { chainId: string; color?: string }) {
-  return (
-    <span
-      className="inline-block w-[5px] h-[5px] rounded-full flex-shrink-0"
-      style={{ backgroundColor: color ?? '#94a3b8' }}
-      title={`Chain ${chainId}`}
-    />
-  );
+  return <span className="hb-pip" style={color ? { backgroundColor: color } : undefined} title={`Chain ${chainId}`} />;
 }
 
 // ─── Helpers to build loci for highlight/focus ───
@@ -207,6 +201,9 @@ export function DemoExplanationCard({ explanation, onDismiss, instance }: Props)
   const tabContacts = currentTab?.ligandContacts ? deduplicateLigandContacts(currentTab.ligandContacts) : [];
 
   // ── Render: bond pair row (used for dimer contacts) ──
+  // One capsule: residue, the bond between, residue. Each part highlights its own share.
+
+  const part = 'inline-flex items-center gap-[3px] bg-transparent border-0 p-0 cursor-default transition-colors hover:text-hb-head-accent';
 
   function BondPairRow({ pair }: { pair: BondPairInfo }) {
     const shortType = SHORT_TYPE[pair.type] ?? pair.type;
@@ -214,70 +211,48 @@ export function DemoExplanationCard({ explanation, onDismiss, instance }: Props)
     const rB = pair.residueB;
 
     return (
-      <div
-        className="inline-flex items-center gap-0 text-[8px] font-mono leading-none
-                   rounded border border-slate-200/30 overflow-hidden
-                   hover:border-violet-200/60 transition-colors"
-        onPointerLeave={() => clearHighlight()}
-      >
-        {/* Side A */}
+      <span className="hb-tag hb-tag-pick" style={{ cursor: 'default' }} onPointerLeave={() => clearHighlight()}>
         <button
-          className="inline-flex items-center gap-[2px] px-1 py-[2px]
-                     bg-slate-50/50 hover:bg-violet-50/70 hover:text-violet-700
-                     transition-colors cursor-default"
+          className={part}
+          style={{ font: 'inherit', letterSpacing: 'inherit', textTransform: 'inherit', color: 'var(--hb-ink-1)' }}
           onPointerEnter={() => highlightSingleResidue(rA.chainId, rA.authSeqId, rA.compId)}
           onClick={() => focusSingleResidue(rA.chainId, rA.authSeqId)}
         >
           <ChainDot chainId={rA.chainId} color={cc[rA.chainId]} />
-          <span className="font-semibold text-slate-600/80">{residueLabel(rA)}</span>
+          {residueLabel(rA)}
         </button>
-
-        {/* Bond type center */}
-        <span
-          className="px-[3px] py-[2px] text-[7px] text-slate-400/60 font-sans bg-slate-100/30
-                     border-x border-slate-200/20 cursor-default"
-          onPointerEnter={() => highlightPair(pair)}
-          onClick={() => focusPair(pair)}
-        >
+        <span className="n" onPointerEnter={() => highlightPair(pair)} onClick={() => focusPair(pair)}>
           {shortType}
         </span>
-
-        {/* Side B */}
         <button
-          className="inline-flex items-center gap-[2px] px-1 py-[2px]
-                     bg-slate-50/50 hover:bg-violet-50/70 hover:text-violet-700
-                     transition-colors cursor-default"
+          className={part}
+          style={{ font: 'inherit', letterSpacing: 'inherit', textTransform: 'inherit', color: 'var(--hb-ink-1)' }}
           onPointerEnter={() => highlightSingleResidue(rB.chainId, rB.authSeqId, rB.compId)}
           onClick={() => focusSingleResidue(rB.chainId, rB.authSeqId)}
         >
-          <span className="font-semibold text-slate-600/80">{residueLabel(rB)}</span>
+          {residueLabel(rB)}
           <ChainDot chainId={rB.chainId} color={cc[rB.chainId]} />
         </button>
-      </div>
+      </span>
     );
   }
 
+  // The card floats over the 3D view, so it is a pop-up: the one place a shadow is allowed.
   return (
-    <div className="w-[300px] max-w-full
-                    px-2.5 py-1.5 rounded-lg bg-white/85 backdrop-blur-sm
-                    border border-slate-200/60 shadow-sm">
-      <div className="flex items-start justify-between gap-2">
-        <h3 className="text-[11px] font-semibold text-slate-700/80 leading-tight">
-          {explanation.title}
-        </h3>
-        <button
-          onClick={onDismiss}
-          className="text-slate-400/60 hover:text-slate-600 transition-colors flex-shrink-0 mt-px"
-        >
-          <X size={10} />
+    <div className="hb-pop w-[320px] max-w-full px-[11px] pt-1.5 pb-2.5 flex flex-col gap-1.5">
+      <div className="hb-sec-head">
+        <span className="hb-sec-title min-w-0 overflow-hidden text-ellipsis" title={explanation.title}>{explanation.title}</span>
+        <span className="hb-sec-rule" />
+        <button onClick={onDismiss} className="hb-icon-btn" style={{ width: 16, height: 16 }} title="Close">
+          <X size={10} strokeWidth={1.5} />
         </button>
       </div>
 
       {/* Chain legend (when chain colors are provided) */}
       {chainColors && Object.keys(chainColors).length > 0 && (
-        <div className="flex items-center gap-2 mt-0.5">
+        <div className="flex items-center gap-3">
           {Object.entries(chainColors).map(([cId, hex]) => (
-            <span key={cId} className="inline-flex items-center gap-[3px] text-[8px] text-slate-400/70">
+            <span key={cId} className="hb-label inline-flex items-center gap-[5px]">
               <ChainDot chainId={cId} color={hex} />
               Chain {cId}
             </span>
@@ -285,53 +260,47 @@ export function DemoExplanationCard({ explanation, onDismiss, instance }: Props)
         </div>
       )}
 
-      <p className="mt-0.5 text-[9px] text-slate-400/80 leading-relaxed">
+      <p className="text-[11px] leading-[1.45] text-hb-ink-2">
         {explanation.body}
       </p>
 
       {/* Tabbed mode (nucleotide demos) */}
       {tabs && tabs.length > 0 && (
-        <div className="mt-1.5">
-          <div className="flex gap-1 mb-1">
+        <div className="flex flex-col gap-1.5">
+          <div className="hb-seg self-start">
             {tabs.map((tab, i) => (
               <button
                 key={i}
                 onClick={() => setActiveTab(i)}
-                className={`px-2 py-[2px] rounded text-[9px] font-semibold transition-colors border
-                  ${activeTab === i
-                    ? 'text-white border-transparent'
-                    : 'text-slate-500/80 bg-slate-100/40 border-slate-200/30 hover:bg-slate-100/60'
-                  }`}
-                style={activeTab === i ? { backgroundColor: tab.color } : undefined}
+                className="hb-seg-btn"
+                data-on={activeTab === i ? '' : undefined}
               >
+                <span className="hb-pip" style={{ backgroundColor: tab.color }} />
                 {tab.label}
               </button>
             ))}
           </div>
           {currentTab && (
             <>
-              <p className="text-[8px] text-slate-400/70 leading-relaxed mb-1">
+              <p className="text-[10.5px] leading-[1.45] text-hb-ink-3">
                 {currentTab.description}
               </p>
               {tabContacts.length > 0 && (
-                <div className="flex flex-wrap gap-[3px] max-h-[100px] overflow-y-auto">
+                <div className="hb-wrap max-h-[100px] overflow-y-auto">
                   {tabContacts.map((contact, i) => {
                     const shortType = SHORT_TYPE[contact.type] ?? contact.type;
                     return (
                       <button
                         key={i}
-                        className="inline-flex items-center gap-[2px] px-1 py-[1px] rounded
-                                   text-[8px] font-mono leading-tight
-                                   bg-slate-100/50 text-slate-500/80 border border-slate-200/30
-                                   hover:bg-violet-50/70 hover:text-violet-700 hover:border-violet-200/60
-                                   transition-colors cursor-default"
+                        className="hb-tag hb-tag-pick"
+                        style={{ cursor: 'default' }}
                         onPointerEnter={() => handleLigandContactHover(contact, currentTab, true)}
                         onPointerLeave={() => handleLigandContactHover(contact, currentTab, false)}
                         onClick={() => focusLigandContact(contact, currentTab)}
                       >
                         <ChainDot chainId={contact.residue.chainId} color={cc[contact.residue.chainId]} />
-                        <span className="font-semibold text-slate-600/80">{residueLabel(contact.residue)}</span>
-                        <span className="text-[7px] text-slate-400/60 ml-0.5 font-sans">{shortType}</span>
+                        <b>{residueLabel(contact.residue)}</b>
+                        <span className="n">{shortType}</span>
                       </button>
                     );
                   })}
@@ -339,21 +308,18 @@ export function DemoExplanationCard({ explanation, onDismiss, instance }: Props)
               )}
               {/* Mapped pocket residues (no interaction type — no live ligand). */}
               {currentTab.pocketResidues && currentTab.pocketResidues.length > 0 && (
-                <div className="flex flex-wrap gap-[3px] max-h-[100px] overflow-y-auto">
+                <div className="hb-wrap max-h-[100px] overflow-y-auto">
                   {currentTab.pocketResidues.map((r, i) => (
                     <button
                       key={i}
-                      className="inline-flex items-center gap-[2px] px-1 py-[1px] rounded
-                                 text-[8px] font-mono leading-tight
-                                 bg-slate-100/50 text-slate-500/80 border border-slate-200/30
-                                 hover:bg-violet-50/70 hover:text-violet-700 hover:border-violet-200/60
-                                 transition-colors cursor-default"
+                      className="hb-tag hb-tag-pick"
+                      style={{ cursor: 'default' }}
                       onPointerEnter={() => highlightSingleResidue(r.chainId, r.authSeqId, r.compId)}
                       onPointerLeave={() => clearHighlight()}
                       onClick={() => focusSingleResidue(r.chainId, r.authSeqId)}
                     >
                       <ChainDot chainId={r.chainId} color={cc[r.chainId]} />
-                      <span className="font-semibold text-slate-600/80">{residueLabel(r)}</span>
+                      <b>{residueLabel(r)}</b>
                     </button>
                   ))}
                 </div>
@@ -365,7 +331,7 @@ export function DemoExplanationCard({ explanation, onDismiss, instance }: Props)
 
       {/* Bond pairs mode (dimer contact demos) */}
       {uniquePairs.length > 0 && (
-        <div className="mt-1.5 flex flex-wrap gap-[3px] max-h-[120px] overflow-y-auto">
+        <div className="hb-wrap max-h-[120px] overflow-y-auto">
           {uniquePairs.map((pair, i) => (
             <BondPairRow key={i} pair={pair} />
           ))}

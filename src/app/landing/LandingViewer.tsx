@@ -12,6 +12,7 @@ import { PluginConfig } from 'molstar/lib/mol-plugin/config';
 import type { MolstarInstanceId } from '@/components/molstar/core/types';
 import type { PluginUISpec } from 'molstar/lib/mol-plugin-ui/spec';
 import { useAppSelector } from '@/store/store';
+import { useTheme } from '@/components/harbor/theme';
 import {
   selectPolymerComponents,
   selectLigandComponents,
@@ -115,6 +116,14 @@ export default function LandingViewer({
   const containerRef = useRef<HTMLDivElement>(null);
   // @ts-ignore
   const { instance, isInitialized } = useMolstarInstance(containerRef, instanceId, LANDING_SPEC as PluginUISpec);
+
+  // The canvas takes the theme's page colour as its ground: at load (below) and when the theme flips.
+  const [theme] = useTheme();
+  const groundRef = useRef(0xffffff);
+  groundRef.current = theme === 'dark' ? 0x161a20 : 0xffffff;
+  useEffect(() => {
+    if (instance && isInitialized) instance.viewer.setBackground(groundRef.current);
+  }, [instance, isInitialized, theme]);
   const loadedRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -160,7 +169,7 @@ export default function LandingViewer({
             settings: {
               renderer: {
                 ...plugin.canvas3d.props.renderer,
-                backgroundColor: Color.fromRgb(255, 255, 255),
+                backgroundColor: Color(groundRef.current),
               },
             },
           });
@@ -269,13 +278,13 @@ export default function LandingViewer({
       <div ref={containerRef} className="landing-viewer-fade w-full h-full overflow-hidden" />
 
       {loading && (
-        <div className="absolute inset-0 flex items-center justify-center bg-white/80 rounded-xl">
-          <div className="animate-spin h-6 w-6 border-2 border-slate-400 border-t-transparent rounded-full" />
+        <div className="absolute inset-0 flex items-center justify-center bg-hb-page">
+          <span className="hb-note">loading {pdbId}</span>
         </div>
       )}
       {error && (
-        <div className="absolute inset-0 flex items-center justify-center bg-white/80 rounded-xl">
-          <p className="text-sm text-slate-400">Failed to load {pdbId}</p>
+        <div className="absolute inset-0 flex items-center justify-center bg-hb-page">
+          <span className="hb-note">failed to load {pdbId}</span>
         </div>
       )}
     </div>
