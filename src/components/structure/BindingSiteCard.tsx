@@ -65,11 +65,10 @@ export function buildResidueExpr(chainId: string, authSeqId: number) {
 }
 
 /**
- * Floating card listing the non-covalent bonds between the active ligand
- * and its surrounding protein residues. Mirrors the visual treatment used
- * by the landing-page demo card (semi-transparent backdrop, pill-shaped
- * bond entries). Hovering a pill highlights the contact residue in 3D;
- * clicking focuses the camera on it.
+ * The detail of the active ligand's binding site: the non-covalent bonds between the ligand and
+ * the residues around it. It opens under the ligand's row in the Structure panel, indented on a
+ * hairline (hb-site). Hovering a contact highlights the residue in 3D; a click points the camera
+ * at it.
  */
 export function BindingSiteCard({ site, instance, onClose }: Props) {
   const contacts = useMemo(() => deduplicateContacts(site.contacts), [site.contacts]);
@@ -99,66 +98,41 @@ export function BindingSiteCard({ site, instance, onClose }: Props) {
   }, [instance]);
 
   return (
-    <div
-      className="max-w-[22rem] min-w-[14rem]
-                 px-2.5 py-1.5 rounded-2xl bg-white/80 backdrop-blur
-                 border border-slate-200/60 shadow-sm"
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-baseline gap-1.5 min-w-0">
-          <span
-            className="w-2 h-2 rounded-full flex-shrink-0 translate-y-px"
-            style={{ backgroundColor: effectiveColor }}
-          />
-          <h3 className="text-[11px] font-semibold text-slate-800 leading-tight font-mono">
-            {site.chemId}
-          </h3>
-          <span className="text-[9px] text-slate-500 truncate">
-            {site.contacts.length} bond{site.contacts.length === 1 ? '' : 's'}
-          </span>
-        </div>
-        <button
-          onClick={onClose}
-          className="text-slate-400 hover:text-slate-700 transition-colors flex-shrink-0 mt-px"
-          title="Hide binding site"
-        >
-          <X size={11} />
+    <div className="hb-site">
+      <div className="hb-row" style={{ alignItems: 'baseline' }}>
+        <span className="hb-label" style={{ flexBasis: 'auto' }}>Binding site</span>
+        <span className="hb-val">{contacts.length}</span>
+        <span className="hb-unit">contact{contacts.length === 1 ? '' : 's'} with {site.chemId}</span>
+        <span className="flex-1" />
+        {site.drugbankId && (
+          <a className="hb-link" href={`https://go.drugbank.com/drugs/${site.drugbankId}`} target="_blank" rel="noopener noreferrer" title="Open at DrugBank">
+            {site.drugbankId}
+          </a>
+        )}
+        <button type="button" className="hb-icon-btn" style={{ width: 16, height: 16 }} onClick={onClose} title="Hide the binding site">
+          <X size={10} strokeWidth={1.5} />
         </button>
       </div>
-
-      {site.ligandName && (
-        <p className="mt-0.5 text-[9px] text-slate-500 leading-snug line-clamp-2">
-          {site.ligandName}
-        </p>
-      )}
-
       {contacts.length > 0 ? (
-        <div className="mt-1.5 flex flex-wrap gap-[3px] max-h-[160px] overflow-y-auto">
-          {contacts.map((c, i) => {
-            const shortType = SHORT_TYPE[c.type] ?? c.type;
-            return (
-              <button
-                key={i}
-                className="inline-flex items-center gap-[2px] px-1 py-[1px] rounded
-                           text-[9px] font-mono leading-tight
-                           bg-slate-50 text-slate-600 border border-slate-200/60
-                           hover:bg-slate-100 hover:text-slate-900 hover:border-slate-300
-                           transition-colors cursor-default"
-                onPointerEnter={() => highlightResidue(c.residue.chainId, c.residue.authSeqId)}
-                onPointerLeave={clearHighlight}
-                onClick={() => focusResidue(c.residue.chainId, c.residue.authSeqId)}
-              >
-                <span className="text-slate-400 mr-px">{c.residue.chainId}</span>
-                <span className="font-semibold">{residueLabel(c.residue)}</span>
-                <span className="text-[8px] text-slate-400 ml-0.5 font-sans">{shortType}</span>
-              </button>
-            );
-          })}
+        <div className="hb-wrap max-h-[168px] overflow-y-auto">
+          {contacts.map((c, i) => (
+            <button
+              key={i}
+              type="button"
+              className="hb-tag hb-tag-pick"
+              onPointerEnter={() => highlightResidue(c.residue.chainId, c.residue.authSeqId)}
+              onPointerLeave={clearHighlight}
+              onClick={() => focusResidue(c.residue.chainId, c.residue.authSeqId)}
+              title={`${c.type} \u00B7 chain ${c.residue.chainId}`}
+            >
+              <span className="hb-pip" style={{ background: effectiveColor, width: 4, height: 4 }} />
+              {residueLabel(c.residue)}
+              <span className="n">{SHORT_TYPE[c.type] ?? c.type}</span>
+            </button>
+          ))}
         </div>
       ) : (
-        <p className="mt-1 text-[9px] text-slate-400 italic">
-          No non-covalent contacts resolved for this ligand.
-        </p>
+        <span className="hb-unit">no non-covalent contacts resolved for this ligand</span>
       )}
     </div>
   );

@@ -50,42 +50,39 @@ export function PdbQuickPicker({ currentPdbId }: { currentPdbId?: string | null 
   const items = data?.data ?? [];
 
   return (
-    <div className="relative" ref={wrapperRef}>
+    <div className="relative flex" ref={wrapperRef}>
       <button
         onClick={() => setOpen(v => !v)}
-        className="flex items-center gap-1 px-1.5 py-1.5 rounded-full
-                   text-slate-400 hover:text-slate-700 transition-colors"
+        className="hb-icon-btn"
         title="Jump to another structure"
         type="button"
       >
-        <Search size={13} />
+        <Search size={12} strokeWidth={1.5} />
       </button>
 
       {open && (
-        <div
-          className="absolute left-0 top-full mt-2 w-64 bg-white border border-gray-200
-                     rounded-lg shadow-lg z-50 p-1.5"
-        >
-          <input
-            ref={inputRef}
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            placeholder="PDB id, organism, keyword..."
-            className="w-full h-7 rounded border border-slate-200 px-2 text-[11px]
-                       focus:outline-none focus:border-slate-400 placeholder:text-slate-400"
-            onKeyDown={e => {
-              if (e.key === 'Escape') setOpen(false);
-              if (e.key === 'Enter' && items.length > 0) navigateTo(items[0].rcsb_id);
-            }}
-          />
+        <div className="hb-pop absolute left-0 top-full mt-1 w-64 z-50">
+          <div className="p-1 border-b border-hb-line">
+            <input
+              ref={inputRef}
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              placeholder="PDB ID, organism, keyword"
+              className="hb-field w-full"
+              onKeyDown={e => {
+                if (e.key === 'Escape') setOpen(false);
+                if (e.key === 'Enter' && items.length > 0) navigateTo(items[0].rcsb_id);
+              }}
+            />
+          </div>
 
-          <div className="mt-1.5 max-h-64 overflow-y-auto">
+          <div className="hb-menu">
             {debounced.length === 0 ? (
-              <p className="text-[10px] text-slate-400 px-2 py-2">Type to search structures.</p>
+              <div className="hb-note px-[9px] py-1">type to search structures</div>
             ) : isFetching ? (
-              <p className="text-[10px] text-slate-400 px-2 py-2">Searching...</p>
+              <div className="hb-note px-[9px] py-1">searching</div>
             ) : items.length === 0 ? (
-              <p className="text-[10px] text-slate-400 px-2 py-2">No matches.</p>
+              <div className="hb-note px-[9px] py-1">nothing matches</div>
             ) : (
               items.map(item => {
                 const organism = item.src_organism_names?.[0];
@@ -93,21 +90,15 @@ export function PdbQuickPicker({ currentPdbId }: { currentPdbId?: string | null 
                 return (
                   <button
                     key={item.rcsb_id}
+                    type="button"
                     onClick={() => navigateTo(item.rcsb_id)}
                     disabled={isCurrent}
-                    className={`w-full text-left px-2 py-1.5 rounded flex items-baseline gap-2
-                               ${isCurrent ? 'opacity-40 cursor-default' : 'hover:bg-slate-50'}`}
+                    className="hb-opt"
+                    style={isCurrent ? { opacity: 0.45, cursor: 'default' } : undefined}
                   >
-                    <span className="font-mono font-semibold text-[11px] text-slate-700">{item.rcsb_id}</span>
-                    {organism && (
-                      <span className="italic text-[10px] text-slate-400 truncate flex-1">{organism}</span>
-                    )}
-                    {item.resolution != null && (
-                      <span className="text-[9px] font-mono text-slate-400 flex-shrink-0">
-                        {item.resolution}
-                        {'\u00C5'}
-                      </span>
-                    )}
+                    <span className="hb-val" style={{ fontWeight: 600, color: 'var(--hb-ink-1)' }}>{item.rcsb_id}</span>
+                    {organism && <i className="min-w-0 overflow-hidden text-ellipsis" style={{ color: 'var(--hb-ink-3)' }}>{organism}</i>}
+                    {item.resolution != null && <span className="n">{item.resolution}{'\u00C5'}</span>}
                   </button>
                 );
               })

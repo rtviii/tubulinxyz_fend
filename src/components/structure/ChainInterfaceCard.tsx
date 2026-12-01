@@ -42,12 +42,11 @@ function dedupe(contacts: InterfaceContact[]): InterfaceContact[] {
 }
 
 /**
- * Floating card listing the non-covalent contacts a chain makes with the chains
- * around it — the chain-chain analogue of BindingSiteCard. Fed by the bond pairs
- * returned by MolstarInstance.focusChainInterface (we surface the PARTNER-side
- * residue of each pair, i.e. what the focused chain touches). Hover a pill to
- * highlight that residue in 3D; click to focus it. Same visual treatment as the
- * ligand binding-site card so the two read identically.
+ * The detail of a chain's interface: the non-covalent contacts it makes with the chains around
+ * it, the chain-chain analogue of BindingSiteCard and drawn the same way. It opens under the
+ * chain's row in the Structure panel. Fed by the bond pairs of
+ * MolstarInstance.focusChainInterface; what is listed is the PARTNER-side residue of each pair,
+ * that is, what the chain touches. Hover a contact to highlight it in 3D; click to focus it.
  */
 export function ChainInterfaceCard({ site, instance, onClose }: Props) {
   const contacts = useMemo(() => dedupe(site.contacts), [site.contacts]);
@@ -71,60 +70,38 @@ export function ChainInterfaceCard({ site, instance, onClose }: Props) {
   }, [instance]);
 
   return (
-    <div
-      className="max-w-[22rem] min-w-[14rem]
-                 px-2.5 py-1.5 rounded-2xl bg-white/80 backdrop-blur
-                 border border-slate-200/60 shadow-sm"
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-baseline gap-1.5 min-w-0">
-          <span
-            className="w-2 h-2 rounded-full flex-shrink-0 translate-y-px"
-            style={{ backgroundColor: site.color }}
-          />
-          <h3 className="text-[11px] font-semibold text-slate-800 leading-tight font-mono">
-            {site.label ? `${site.label} · ${site.chainId}` : `Chain ${site.chainId}`}
-          </h3>
-          <span className="text-[9px] text-slate-500 truncate">
-            {contacts.length} contact{contacts.length === 1 ? '' : 's'}
-          </span>
-        </div>
-        <button
-          onClick={onClose}
-          className="text-slate-400 hover:text-slate-700 transition-colors flex-shrink-0 mt-px"
-          title="Hide interface"
-        >
-          <X size={11} />
+    <div className="hb-site">
+      <div className="hb-row" style={{ alignItems: 'baseline' }}>
+        <span className="hb-label" style={{ flexBasis: 'auto' }}>Interface</span>
+        <span className="hb-val">{contacts.length}</span>
+        <span className="hb-unit">
+          contact{contacts.length === 1 ? '' : 's'} of {site.label ? `${site.label}, ` : ''}chain {site.chainId}
+        </span>
+        <span className="flex-1" />
+        <button type="button" className="hb-icon-btn" style={{ width: 16, height: 16 }} onClick={onClose} title="Hide the interface">
+          <X size={10} strokeWidth={1.5} />
         </button>
       </div>
-
       {contacts.length > 0 ? (
-        <div className="mt-1.5 flex flex-wrap gap-[3px] max-h-[160px] overflow-y-auto">
-          {contacts.map((c, i) => {
-            const shortType = SHORT_TYPE[c.type] ?? c.type;
-            return (
-              <button
-                key={i}
-                className="inline-flex items-center gap-[2px] px-1 py-[1px] rounded
-                           text-[9px] font-mono leading-tight
-                           bg-slate-50 text-slate-600 border border-slate-200/60
-                           hover:bg-slate-100 hover:text-slate-900 hover:border-slate-300
-                           transition-colors cursor-default"
-                onPointerEnter={() => highlightResidue(c.chainId, c.authSeqId)}
-                onPointerLeave={clearHighlight}
-                onClick={() => focusResidue(c.chainId, c.authSeqId)}
-              >
-                <span className="text-slate-400 mr-px">{c.chainId}</span>
-                <span className="font-semibold">{residueLabel(c)}</span>
-                <span className="text-[8px] text-slate-400 ml-0.5 font-sans">{shortType}</span>
-              </button>
-            );
-          })}
+        <div className="hb-wrap max-h-[168px] overflow-y-auto">
+          {contacts.map((c, i) => (
+            <button
+              key={i}
+              type="button"
+              className="hb-tag hb-tag-pick"
+              onPointerEnter={() => highlightResidue(c.chainId, c.authSeqId)}
+              onPointerLeave={clearHighlight}
+              onClick={() => focusResidue(c.chainId, c.authSeqId)}
+              title={c.type}
+            >
+              <span className="n">{c.chainId}</span>
+              {residueLabel(c)}
+              <span className="n">{SHORT_TYPE[c.type] ?? c.type}</span>
+            </button>
+          ))}
         </div>
       ) : (
-        <p className="mt-1 text-[9px] text-slate-400 italic">
-          No non-covalent contacts resolved for this chain.
-        </p>
+        <span className="hb-unit">no non-covalent contacts resolved for this chain</span>
       )}
     </div>
   );
