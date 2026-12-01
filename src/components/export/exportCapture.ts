@@ -61,6 +61,9 @@ export function findVisibleCanvas(root: HTMLElement): HTMLCanvasElement | null {
     (c) => c.width > 0 && c.height > 0,
   );
   if (canvases.length === 0) return null;
+  // SequenceCanvas marks its alignment grid; its other canvas is the overview and ruler.
+  const grid = canvases.find((c) => c.hasAttribute('data-msa-grid'));
+  if (grid) return grid;
   const visible = canvases.find((c) => c.style.visibility !== 'hidden');
   return visible ?? canvases.sort((a, b) => b.width * b.height - a.width * a.height)[0];
 }

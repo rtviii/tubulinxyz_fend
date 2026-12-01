@@ -14,7 +14,6 @@ import { X } from 'lucide-react';
 import { useAppSelector, useAppDispatch } from '@/store/store';
 import { useGetMasterProfileQuery } from '@/store/tubxz_api';
 import { useAutoAlignFromProfile } from '@/hooks/useChainAlignment';
-import { useNightingaleComponents } from '@/hooks/useNightingaleComponents';
 import { selectPositionMapping } from '@/store/slices/sequence_registry';
 import { setHoveredChain } from '@/store/slices/chainFocusSlice';
 import type { MsaSequence, PositionMapping } from '@/store/slices/sequence_registry';
@@ -23,9 +22,9 @@ import type { ChainAnnotationEntry } from '@/store/slices/annotationsSlice';
 import { getFamilyForChain, StructureProfile } from '@/lib/profile_utils';
 import { formatFamilyShort } from '@/lib/formatters';
 import { makeChainKey, authAsymIdFromChainKey } from '@/lib/chain_key';
-import { ResizableMSAContainer, type ResizableMSAContainerHandle } from './ResizableMSAContainer';
+import { SequenceCanvas, type SequenceCanvasHandle } from './canvas/SequenceCanvas';
 import { MSAToolbar } from './MSAToolbar';
-import type { MSAHandle } from './types';
+import { REFERENCE_HEAD_ID, STRUCTURES_HEAD_ID, type MSAHandle } from './types';
 import { toLayerType } from './auxiliary/layerKind';
 import { selectAllTracks, type TrackEntry } from '@/store/slices/annotationTracksSlice';
 import type { MolstarInstance } from '@/components/molstar/services/MolstarInstance';
@@ -54,13 +53,17 @@ interface SelectedResidue {
   authSeqId: number;
 }
 
-/** Lightweight residue summary used to drive the always-on display chip in
- *  the header. The chip prefers hovered → selected → empty placeholder. */
-interface HoveredResidue {
+/** What the title line's readout says about the residue under the pointer (in the grid or in
+ *  3D). Without an authSeqId it is a reference sequence's residue, or a gap. */
+interface ReadoutResidue {
+  label: string;         // "1JFF:B", or a reference sequence's entry name
   residueLetter: string;
-  chainLabel: string;
-  authSeqId: number;
-  masterIdx: number; // 1-based
+  masterIdx: number;     // 1-based
+  authSeqId?: number;
+}
+
+interface ReadoutHandle {
+  show: (residue: ReadoutResidue | null) => void;
 }
 
 /** Info emitted from MSA right-click. Page uses this to construct a ResiduePopupTarget. */
@@ -139,6 +142,7 @@ function buildAuxiliarySequences(
       parentSequenceId: primary.id,
       layerType: toLayerType({ kind: 'variants' }),
       layerLabel: `variants (${structuralVariants.length})`,
+      layerCount: structuralVariants.length,
     });
   }
 
@@ -154,6 +158,7 @@ function buildAuxiliarySequences(
       parentSequenceId: primary.id,
       layerType: toLayerType({ kind: 'ligand', id: site.id }),
       layerLabel: `${site.ligandId} (${site.residueCount}r)`,
+      layerCount: site.residueCount,
     });
   }
 
@@ -194,6 +199,7 @@ function buildModificationSequences(
       parentSequenceId: primary.id,
       layerType: toLayerType({ kind: 'ptm', id: modType }),
       layerLabel: `${modType.charAt(0).toUpperCase() + modType.slice(1)} (${modsOfType.length})`,
+      layerCount: modsOfType.length,
     });
   }
 
@@ -244,6 +250,7 @@ function buildTrackSequences(
       // parentSequenceId left undefined: global row
       layerType: toLayerType({ kind: 'track', id: t.spec.id }),
       layerLabel: `${familyTag} ${t.spec.label}${statusSuffix}${mismatchSuffix}`,
+      layerCount: count,
     };
   });
 }
@@ -253,33 +260,33 @@ function buildTrackSequences(
  *  Order inside each chain group: [primary] -> [variants] -> [ligands] -> [PTM types ...].
  *  PTM rows render whenever any types are enabled for that chain (independent of
  *  the expand toggle, since they are explicitly opted in via the PTMs dropdown).
- *  Also inserts a single 'spacer' row at the master->pdb boundary to visually
- *  separate the reference alignment from the loaded chains. */
+ *  Each group opens with its head: a named 'spacer' row (see REFERENCE_HEAD_ID in ./types), which
+ *  the grid leaves blank and the gutter draws as a section head. The Reference head is there
+ *  whenever the family has reference sequences, shown or not, since it is what shows them again. */
 function interleaveAuxiliaries(
   primaries: MsaSequence[],
   expandedSet: Set<string>,
   annotationChains: Record<string, ChainAnnotationEntry>,
   tracks: TrackEntry[],
   maxLength: number,
+  masterCount: number,
 ): MsaSequence[] {
   const result: MsaSequence[] = [];
   const gapSequence = ' '.repeat(maxLength);
-  let spacerInserted = false;
+  const head = (id: string, name: string, meta: string): MsaSequence => ({
+    id, name, sequence: gapSequence, rowIndex: -1, originType: 'spacer', layerLabel: meta,
+  });
+  const chainCount = primaries.filter(s => s.originType === 'pdb').length;
+  let structuresHeadInserted = false;
+
+  if (masterCount > 0) {
+    result.push(head(REFERENCE_HEAD_ID, 'Reference', `${masterCount} sequence${masterCount === 1 ? '' : 's'}`));
+  }
 
   for (const seq of primaries) {
-    // Insert a single empty spacer row at the boundary from master to pdb.
-    if (!spacerInserted && seq.originType === 'pdb') {
-      const hasMasterAlready = result.some(r => r.originType === 'master');
-      if (hasMasterAlready) {
-        result.push({
-          id: '__spacer__master_pdb__',
-          name: '',
-          sequence: gapSequence,
-          rowIndex: -1,
-          originType: 'spacer',
-        });
-      }
-      spacerInserted = true;
+    if (!structuresHeadInserted && seq.originType === 'pdb') {
+      result.push(head(STRUCTURES_HEAD_ID, 'Structures', `${chainCount} chain${chainCount === 1 ? '' : 's'}`));
+      structuresHeadInserted = true;
     }
 
     result.push(seq);
@@ -323,6 +330,10 @@ function interleaveAuxiliaries(
 // ────────────────────────────────────────────
 
 const TUBULIN_FAMILIES = new Set(['tubulin_alpha', 'tubulin_beta']);
+
+const FAMILY_GREEK: Record<string, string> = {
+  tubulin_alpha: '\u03B1', tubulin_beta: '\u03B2', tubulin_gamma: '\u03B3', tubulin_delta: '\u03B4', tubulin_epsilon: '\u03B5',
+};
 
 function buildChainOptions(
   profile: StructureProfile | null,
@@ -377,12 +388,11 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
       forceExpandAll = false,
     } = props;
 
-    const msaRef = useRef<ResizableMSAContainerHandle>(null);
+    const msaRef = useRef<SequenceCanvasHandle>(null);
 
     const dispatch = useAppDispatch();
 
     // Nightingale web components must be loaded before rendering
-    const { areLoaded: nglLoaded } = useNightingaleComponents();
 
     // Ref to avoid stale closure in imperative handle
     const selectResidueImplRef = useRef<(chainKey: string, masterIdx: number, authSeqId: number) => void>(() => {});
@@ -500,7 +510,7 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
       const primaries = showMasters
         ? [...masterSequences, ...pdbSequences]
         : [...pdbSequences];
-      return interleaveAuxiliaries(primaries, effectiveExpanded, annotationChains, tracks, maxLength);
+      return interleaveAuxiliaries(primaries, effectiveExpanded, annotationChains, tracks, maxLength, masterSequences.length);
     }, [masterSequences, pdbSequences, showMasters, effectiveExpanded, annotationChains, tracks, maxLength]);
 
     // Emit chain-to-row mapping for Molstar hover crosshair
@@ -644,10 +654,12 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
     const displaySequencesRef = useRef(displaySequences);
     displaySequencesRef.current = displaySequences;
 
-    // ── Transient hovered-residue (drives the header chip). Sources: MSA hover
-    //    on a structural row, or Molstar 3D hover. When null, the chip falls
-    //    back to selectedResidue (or a placeholder).
-    const [hoveredResidue, setHoveredResidue] = useState<HoveredResidue | null>(null);
+    // ── The residue under the pointer, for the title line's readout. Sources: a hover in the
+    //    grid, or a hover in Molstar 3D. It changes with every pointer move, so it is pushed to
+    //    the readout directly and never re-renders this panel. With nothing hovered the readout
+    //    falls back to selectedResidue (or a placeholder).
+    const readoutRef = useRef<ReadoutHandle>(null);
+    const setHoveredResidue = useCallback((r: ReadoutResidue | null) => readoutRef.current?.show(r), []);
 
     // Reverse mapping (auth_seq_id -> master_index) per chainKey, computed from
     // the Redux position mappings. Used to translate Molstar 3D hovers into MSA
@@ -697,14 +709,14 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
         if (masterIdx == null) { setHoveredResidue(null); return; }
 
         setHoveredResidue({
+          label: `${match.chainRef.pdbId}:${match.chainRef.chainId}`,
           residueLetter: match.sequence[masterIdx - 1] ?? '?',
-          chainLabel: `${match.chainRef.pdbId}:${match.chainRef.chainId}`,
           authSeqId: info.authSeqId,
           masterIdx,
         });
       });
       return unsub;
-    }, [instance]);
+    }, [instance, setHoveredResidue]);
 
     // Track last hovered residue for context menu (both structural and non-structural)
     const lastHoveredResidueRef = useRef<Omit<MSAContextMenuEvent, 'screenX' | 'screenY'> | null>(null);
@@ -750,6 +762,12 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
 
             const mapping = ck === sequenceKey ? positionMapping : allPositionMappings[ck] ?? null;
             const authSeq = mapping ? mapping[position + 1] : undefined;
+            setHoveredResidue({
+              label: `${seq.chainRef.pdbId}:${seq.chainRef.chainId}`,
+              residueLetter: seq.sequence[position] ?? '-',
+              authSeqId: authSeq,
+              masterIdx: position + 1,
+            });
             if (authSeq !== undefined) {
               lastHoveredResidueRef.current = {
                 residueLetter: seq.sequence[position] ?? '?',
@@ -761,13 +779,6 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
                   pdbId: seq.chainRef.pdbId,
                 },
               };
-              // Drive the header chip too.
-              setHoveredResidue({
-                residueLetter: seq.sequence[position] ?? '?',
-                chainLabel: `${seq.chainRef.pdbId}:${seq.chainRef.chainId}`,
-                authSeqId: authSeq,
-                masterIdx: position + 1,
-              });
             }
           }
         } else if (seq) {
@@ -779,12 +790,18 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
             masterIndex: position + 1,
             sequenceName: seq.name || seq.id,
           };
+          setHoveredResidue({
+            label: seq.name.split('|')[2] ?? seq.name,
+            // A global track row has no residues of its own: the readout gives the position alone.
+            residueLetter: seq.originType === 'auxiliary' ? '' : (seq.sequence[position] ?? '-'),
+            masterIdx: position + 1,
+          });
         } else {
           lastHoveredResidueRef.current = null;
         }
         onResidueHover?.(resolvedId, position);
       },
-      [onResidueHover, displaySequences, dispatch, sequenceKey, positionMapping, allPositionMappings, resolveToParent]
+      [onResidueHover, displaySequences, dispatch, sequenceKey, positionMapping, allPositionMappings, resolveToParent, setHoveredResidue]
     );
 
     const handleResidueLeave = useCallback(
@@ -795,7 +812,7 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
         setHoveredResidue(null);
         onResidueLeave?.();
       },
-      [onResidueLeave, dispatch]
+      [onResidueLeave, dispatch, setHoveredResidue]
     );
 
     // MSA click -> select residue in MSA + Molstar; double-click -> focus camera
@@ -934,74 +951,66 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
     );
 
 
-    // ── Loading state ──
-    if (!nglLoaded || !family || maxLength === 0 || !isAligned) {
+    const clearSelection = () => {
+      setSelectedResidue(null);
+      msaRef.current?.clearSelectionHighlight();
+      instance?.viewer.clearSelection();
+    };
+
+    // The card's title line: what the view is, the residue readout, then the controls.
+    const loaded = !!family && maxLength > 0 && isAligned;
+    const titleLine = (
+      <div className="hb-view-head">
+        <svg width="14" height="14" viewBox="0 0 15 15" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round">
+          <path d="M2 4h11M2 7.5h11M2 11h11" />
+          <path d="M5 2.5v10" strokeWidth="1" />
+        </svg>
+        <span className="hb-view-title">Sequence</span>
+        {loaded && (
+          <span className="hb-view-meta">
+            {FAMILY_GREEK[family!] ? `${FAMILY_GREEK[family!]}-tubulin` : formatFamilyShort(family!)} &middot; {maxLength} columns
+          </span>
+        )}
+        <ResidueReadout ref={readoutRef} selected={loaded ? selectedResidue : null} onClear={clearSelection} />
+        <div className="flex-1 min-w-0" />
+        {loaded && (
+          <MSAToolbar
+            currentScheme={colorScheme}
+            maxLength={maxLength}
+            onSchemeChange={handleSchemeChange}
+            onJumpToRange={handleJumpToRange}
+            onReset={handleReset}
+            inRangeOnly={inRangeOnly}
+            onInRangeOnlyChange={handleInRangeToggle}
+          />
+        )}
+        <button type="button" onClick={onClose} className="hb-icon-btn" title="Close the sequence view">
+          <X size={13} strokeWidth={1.5} />
+        </button>
+      </div>
+    );
+
+    if (!loaded) {
       return (
-        <div className="h-full flex flex-col bg-white/70 backdrop-blur overflow-hidden">
-          <div className="flex-shrink-0 flex items-center gap-2 px-3 py-1.5 border-b border-gray-100 bg-gray-50/40">
-            <ResidueDisplayChip
-              hovered={null}
-              selected={null}
-              onClear={() => {}}
-            />
-            <div className="flex-1" />
-            <button
-              onClick={onClose}
-              className="p-0.5 text-gray-400 hover:text-gray-600 transition-colors flex-shrink-0"
-              title="Close sequence panel"
-            >
-              <X size={14} />
-            </button>
-          </div>
+        <div className="h-full flex flex-col bg-hb-page overflow-hidden">
+          {titleLine}
           <div className="flex-1 flex items-center justify-center">
-            <div className="text-center">
-              <div className="animate-spin h-6 w-6 border-2 border-blue-600 border-t-transparent rounded-full mx-auto mb-2" />
-              <p className="text-sm text-gray-500">
-                {!family ? 'Unknown chain family' : 'Loading...'}
-              </p>
-            </div>
+            <span className="font-mono text-[10px] text-hb-ink-3">
+              <span className="text-hb-accent">~&gt; </span>
+              {!family ? 'this chain has no tubulin family' : 'aligning to the reference'}
+            </span>
           </div>
         </div>
       );
     }
 
     return (
-      <div className="h-full flex flex-col bg-white/70 backdrop-blur overflow-hidden">
-        {/* Header: residue display (left) + tools (right) + close ── */}
-        <div className="flex-shrink-0 flex items-center gap-2 px-3 py-1.5 border-b border-gray-100 bg-gray-50/40">
-          <ResidueDisplayChip
-            hovered={hoveredResidue}
-            selected={selectedResidue}
-            onClear={() => {
-              setSelectedResidue(null);
-              msaRef.current?.clearSelectionHighlight();
-              instance?.viewer.clearSelection();
-            }}
-          />
-          <div className="flex-1 min-w-0 overflow-x-auto">
-            <MSAToolbar
-              currentScheme={colorScheme}
-              maxLength={maxLength}
-              onSchemeChange={handleSchemeChange}
-              onJumpToRange={handleJumpToRange}
-              onReset={handleReset}
-              compact
-              inRangeOnly={inRangeOnly}
-              onInRangeOnlyChange={handleInRangeToggle}
-            />
-          </div>
-          <button
-            onClick={onClose}
-            className="p-0.5 text-gray-400 hover:text-gray-600 transition-colors flex-shrink-0"
-            title="Close sequence panel"
-          >
-            <X size={14} />
-          </button>
-        </div>
+      <div className="h-full flex flex-col bg-hb-page overflow-hidden">
+        {titleLine}
 
         {/* MSA content */}
-        <div className="flex-1 min-h-0 p-2">
-          <ResizableMSAContainer
+        <div className="flex-1 min-h-0">
+          <SequenceCanvas
             key={`msa-${family}`}
             ref={msaRef}
             sequences={displaySequences}
@@ -1023,7 +1032,6 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
             primaryChainId={chainId}
             onRemoveAlignedChain={handleRemoveAlignedChain}
             showMasters={showMasters}
-            masterCount={masterSequences.length}
             onShowMastersChange={setShowMasters}
           />
         </div>
@@ -1033,65 +1041,64 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
 );
 
 // ────────────────────────────────────────────
-// Residue Display Chip
+// Residue readout
 // ────────────────────────────────────────────
 
-/** Reserves a slot in the MSA header that always shows a residue. Sources:
- *  hover (Molstar 3D or MSA) takes priority; if no hover, shows the selected
- *  residue with a green outline; if neither, renders a placeholder. */
-function ResidueDisplayChip({
-  hovered,
-  selected,
-  onClear,
-}: {
-  hovered: HoveredResidue | null;
-  selected: SelectedResidue | null;
-  onClear: () => void;
-}) {
-  // Hover wins; otherwise fall back to selection; otherwise placeholder.
-  const showSelected = !hovered && !!selected;
-  const display: { residueLetter: string; chainLabel: string; authSeqId: number } | null =
-    hovered ?? (selected
+const AA3: Record<string, string> = {
+  A: 'Ala', R: 'Arg', N: 'Asn', D: 'Asp', C: 'Cys', Q: 'Gln', E: 'Glu', G: 'Gly', H: 'His', I: 'Ile',
+  L: 'Leu', K: 'Lys', M: 'Met', F: 'Phe', P: 'Pro', S: 'Ser', T: 'Thr', W: 'Trp', Y: 'Tyr', V: 'Val',
+};
+
+/** A fixed slot in the title line that says which residue is under the pointer (in the grid or in
+ *  3D). With nothing hovered it shows the pinned residue, in the accent ink and with a way to
+ *  unpin it; with neither, a prompt. The hovered residue arrives through the handle, so a pointer
+ *  move re-renders this and nothing else. */
+const ResidueReadout = forwardRef<ReadoutHandle, { selected: SelectedResidue | null; onClear: () => void }>(
+  function ResidueReadout({ selected, onClear }, ref) {
+    const [hovered, setHovered] = useState<ReadoutResidue | null>(null);
+    useImperativeHandle(ref, () => ({ show: setHovered }), []);
+
+    const pinned = !hovered && !!selected;
+    const shown: ReadoutResidue | null = hovered ?? (selected
       ? {
+          label: selected.chainLabel,
           residueLetter: selected.residueLetter,
-          chainLabel: selected.chainLabel,
           authSeqId: selected.authSeqId,
+          masterIdx: selected.column + 1,
         }
       : null);
 
-  if (!display) {
+    if (!shown) {
+      return <span className="hb-readout"><span className="q">hover a residue</span></span>;
+    }
+
+    const letter = shown.residueLetter.toUpperCase();
+    const isGap = letter !== '' && !/[A-Z]/.test(letter);
     return (
-      <div className="flex items-center gap-1 px-2 py-0.5 border border-dashed border-slate-200 rounded text-[10px] text-slate-400 flex-shrink-0 min-w-[10rem]">
-        <span className="italic">hover or click a residue</span>
-      </div>
+      <span className="hb-readout" data-pinned={pinned ? '' : undefined}>
+        <b>{shown.label}</b>
+        <span className="q">&middot;</span>
+        {letter === '' ? (
+          <span>{shown.masterIdx}</span>
+        ) : isGap ? (
+          <span>{shown.masterIdx} <span className="q">gap</span></span>
+        ) : shown.authSeqId != null ? (
+          <span>{AA3[letter] ?? letter} {shown.authSeqId} <span className="q">master {shown.masterIdx}</span></span>
+        ) : (
+          <span>{AA3[letter] ?? letter} {shown.masterIdx}</span>
+        )}
+        {pinned && (
+          <>
+            <span className="q">&middot; pinned</span>
+            <button type="button" onClick={onClear} className="hb-icon-btn" style={{ width: 14, height: 14 }} title="Unpin this residue">
+              <X size={9} strokeWidth={1.5} />
+            </button>
+          </>
+        )}
+      </span>
     );
   }
-
-  const baseClasses =
-    'flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] flex-shrink-0 min-w-[10rem]';
-  const tone = showSelected
-    ? 'bg-green-50 border border-green-200 text-green-700'
-    : 'bg-slate-50 border border-slate-200 text-slate-600';
-  const letterTone = showSelected ? 'text-green-800' : 'text-slate-800';
-  const numTone = showSelected ? 'text-green-500' : 'text-slate-400';
-
-  return (
-    <div className={`${baseClasses} ${tone}`}>
-      <span className={`font-mono font-bold ${letterTone}`}>{display.residueLetter}</span>
-      <span>{display.chainLabel}</span>
-      <span className={numTone}>#{display.authSeqId}</span>
-      {showSelected && (
-        <button
-          onClick={onClear}
-          className="ml-auto text-green-400 hover:text-green-600"
-          title="Clear selection"
-        >
-          <X size={10} />
-        </button>
-      )}
-    </div>
-  );
-}
+);
 
 // ────────────────────────────────────────────
 // Chain Dropdown Header

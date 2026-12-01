@@ -319,7 +319,7 @@ export function useViewerSync({ chainKey, molstarInstance, msaRef, visibleSequen
         // with the `opacity-40` class on the label (see MSALabels.tsx) and the
         // 3D Molstar hide to produce the "row is turned off" UX.
         if (hiddenChainKeys.size > 0 && displaySequences) {
-            const HIDDEN_CELL_COLOR = '#e5e7eb';
+            const HIDDEN_CELL_COLOR = 'var(--hb-seq-off)'; // resolved by SequenceCanvas at draw time
             for (let rowIdx = 0; rowIdx < displaySequences.length; rowIdx++) {
                 const seq = displaySequences[rowIdx];
                 if (seq.originType !== 'pdb') continue;

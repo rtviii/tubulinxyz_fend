@@ -25,6 +25,8 @@ export interface MsaSequence {
   layerType?: string;
   /** Display label for the label panel, e.g. "variants", "GTP contacts" */
   layerLabel?: string;
+  /** For auxiliary tracks: how many marks the layer has, shown at the end of its label row */
+  layerCount?: number;
 }
 
 export type PositionMapping = Record<number, number>;

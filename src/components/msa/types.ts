@@ -1,4 +1,10 @@
 // src/components/msa/types.ts
+
+/** Group heads in the display list: 'spacer' rows that carry a name (the group's title) and, in
+ *  `layerLabel`, its meta. The grid leaves them blank but for a rule; the gutter draws the head. */
+export const REFERENCE_HEAD_ID = '__head__reference__';
+export const STRUCTURES_HEAD_ID = '__head__structures__';
+
 export interface MSAHandle {
   redraw: () => void;
   jumpToRange: (start: number, end: number) => void;

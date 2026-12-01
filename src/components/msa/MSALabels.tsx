@@ -1,9 +1,16 @@
 // src/components/msa/MSALabels.tsx
 'use client';
 
-import { useRef, useEffect, useCallback, useState } from 'react';
+// The sequence view's gutter: one label row per row of the grid canvas beside it, in the same
+// order and at the same height. Chrome is the hb-g-* classes in globals.css.
+//
+// A row reads left to right as: what it is (a pip or swatch keyed to what Mol* draws, a name, a
+// tag), then, at the far end, a count. On hover the count yields to the row's actions. A switch
+// that is off (a hidden chain, a muted layer) keeps its icon in view.
+
+import { Fragment, useRef, useEffect, useCallback, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronRight, ChevronDown, Plus, Eye, EyeOff, X, Info } from 'lucide-react';
+import { Eye, EyeOff, X, Info } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '@/store/store';
 import {
   selectSelectedSequenceId,
@@ -24,6 +31,7 @@ import {
   type ChainVisibility,
 } from '@/store/slices/annotationsSlice';
 import { makeChainKey } from '@/lib/chain_key';
+import { getHexForFamily } from '@/components/molstar/colors/palette';
 import { parseLayerType } from './auxiliary/layerKind';
 import { isAuxLayerActive } from './auxiliary/colorProviders';
 import { ColorSwatchPicker } from '@/components/ui/ColorSwatchPicker';
@@ -54,11 +62,13 @@ import {
   type TrackEntry,
 } from '@/store/slices/annotationTracksSlice';
 import { AddTrackDialog } from './AddTrackDialog';
+import { REFERENCE_HEAD_ID } from './types';
 
 interface MSALabelsProps {
   sequences: MsaSequence[];
   rowHeight: number;
   scrollTop: number;
+  /** Unused here: the gutter has a set width. Kept for ResizableMSAContainer until that is removed. */
   onWidthCalculated?: (width: number) => void;
   visibleChainKeys?: Set<string>;
   onToggleChainVisibility?: (chainKey: string) => void;
@@ -69,41 +79,37 @@ interface MSALabelsProps {
   primaryPdbId?: string | null;
   primaryChainId?: string | null;
   onRemoveAlignedChain?: (chainKey: string) => void;
+  /** The Reference group's head opens and closes the reference sequences. */
+  showMasters?: boolean;
+  onShowMastersChange?: (show: boolean) => void;
 }
 
 const FAMILY_GREEK: Record<string, string> = {
-  tubulin_alpha: '\u03B1',
-  tubulin_beta: '\u03B2',
-  tubulin_gamma: '\u03B3',
-  tubulin_delta: '\u03B4',
-  tubulin_epsilon: '\u03B5',
+  tubulin_alpha: 'α',
+  tubulin_beta: 'β',
+  tubulin_gamma: 'γ',
+  tubulin_delta: 'δ',
+  tubulin_epsilon: 'ε',
 };
 
 interface ParsedLabel {
   name: string;
   species: string;
-  family: string;
   structure: string;
   isotype: string;
 }
 
 function parseLabel(seq: MsaSequence): ParsedLabel {
   if (seq.originType === 'pdb' && seq.chainRef) {
-    const greek = seq.family ? FAMILY_GREEK[seq.family] ?? '' : '';
     return {
       name: '',
       species: seq.organism ?? '',
-      family: greek,
       structure: `${seq.chainRef.pdbId}:${seq.chainRef.chainId}`,
       isotype: seq.isotype ?? '',
     };
   }
-
-  if (seq.originType === 'master') {
-    return parseMasterLabel(seq.name);
-  }
-
-  return { name: seq.name, species: '', family: '', structure: '', isotype: '' };
+  if (seq.originType === 'master') return parseMasterLabel(seq.name);
+  return { name: seq.name, species: '', structure: '', isotype: '' };
 }
 
 function parseMasterLabel(name: string): ParsedLabel {
@@ -113,13 +119,11 @@ function parseMasterLabel(name: string): ParsedLabel {
     const entry = parts[2]; // e.g. "TBB1_HUMAN"
     const underIdx = entry.lastIndexOf('_');
     if (underIdx > 0) {
-      const protName = entry.substring(0, underIdx);
-      const species = entry.substring(underIdx + 1);
-      return { name: protName, species, family: '', structure: '', isotype: '' };
+      return { name: entry.substring(0, underIdx), species: entry.substring(underIdx + 1), structure: '', isotype: '' };
     }
-    return { name: entry, species: '', family: '', structure: '', isotype: '' };
+    return { name: entry, species: '', structure: '', isotype: '' };
   }
-  return { name, species: '', family: '', structure: '', isotype: '' };
+  return { name, species: '', structure: '', isotype: '' };
 }
 
 function chainKeyForSequence(seq: MsaSequence): string | null {
@@ -127,11 +131,12 @@ function chainKeyForSequence(seq: MsaSequence): string | null {
   return makeChainKey(seq.chainRef.pdbId, seq.chainRef.chainId);
 }
 
+const stop = (e: React.MouseEvent) => e.stopPropagation();
+
 export function MSALabels({
   sequences,
   rowHeight,
   scrollTop,
-  onWidthCalculated,
   visibleChainKeys,
   onToggleChainVisibility,
   expandedSequences,
@@ -140,6 +145,8 @@ export function MSALabels({
   primaryPdbId,
   primaryChainId,
   onRemoveAlignedChain,
+  showMasters = true,
+  onShowMastersChange,
 }: MSALabelsProps) {
   const dispatch = useAppDispatch();
   const selectedId = useAppSelector(selectSelectedSequenceId);
@@ -151,43 +158,19 @@ export function MSALabels({
   const ligandOverrides = useAppSelector(selectLigandOverrides);
   const variantOverrides = useAppSelector(selectVariantOverrides);
   const modificationOverrides = useAppSelector(selectModificationOverrides);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const measureRef = useRef<HTMLDivElement>(null);
 
-  // Track-info popover state: which track row's info card is currently open
-  // and the screen-space rect of its anchor button (for positioning).
+  // Which row's info pop-up is open, and where its button sits on screen. Track rows and
+  // chain-scoped rows (variants / ligand / PTM) each have their own.
   const [openTrackInfo, setOpenTrackInfo] = useState<{ id: string; rect: DOMRect } | null>(null);
-  // Info popover for chain-scoped aux rows (variants / ligand / PTM). Track
-  // rows use openTrackInfo above; this one is keyed by the aux row's sequence
-  // id so it stays unique across chains.
   const [openChainAuxInfo, setOpenChainAuxInfo] = useState<{ seqId: string; rect: DOMRect } | null>(null);
 
-  const lastMasterIndex = sequences.reduce(
-    (acc, seq, idx) => (seq.originType === 'master' ? idx : acc),
-    -1
-  );
-
-  // Measure a reasonable default width on first render
-  useEffect(() => {
-    if (!measureRef.current || sequences.length === 0) return;
-    const measureEl = measureRef.current;
-    let maxWidth = 0;
-    for (const seq of sequences) {
-      const p = parseLabel(seq);
-      // Single space matches the rendered ~4px inter-part gaps far better than
-      // a double space (which inflated the column by ~30px of phantom width).
-      const text = [p.name, p.species, p.family, p.structure, p.isotype].filter(Boolean).join(' ');
-      measureEl.textContent = text;
-      maxWidth = Math.max(maxWidth, measureEl.offsetWidth);
+  const displayedFamilies = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of sequences) {
+      if ((s.originType === 'pdb' || s.originType === 'master') && s.family) set.add(s.family);
     }
-    // The icon cluster (expand chevron + 3D-visibility eye + per-chain "PTMs +"
-    // trigger, plus an X on aligned rows) is flex-shrink-0 on the LEFT of every
-    // PDB row, while the title is flex-1 and truncates. So the column must fit
-    // the measured title PLUS that fixed cluster, else the title clips at the
-    // default width. ~118px covers the worst case (an aligned row with the X).
-    const finalWidth = Math.max(maxWidth + 118, 190);
-    onWidthCalculated?.(finalWidth);
-  }, [sequences, onWidthCalculated]);
+    return set;
+  }, [sequences]);
 
   const handleMouseEnter = useCallback((seq: MsaSequence) => {
     const ck = chainKeyForSequence(seq);
@@ -203,58 +186,35 @@ export function MSALabels({
     if (ck) dispatch(toggleSelectedChainFocus(ck));
   }, [dispatch]);
 
-  const hasMasters = lastMasterIndex >= 0;
-  const hasPdb = sequences.some(s => s.originType === 'pdb');
+  const primaryChainKey = primaryPdbId && primaryChainId ? makeChainKey(primaryPdbId, primaryChainId) : null;
 
   return (
-    <div
-      ref={containerRef}
-      className="h-full overflow-hidden bg-gray-50/50"
-    >
-      <div
-        ref={measureRef}
-        style={{
-          position: 'absolute',
-          visibility: 'hidden',
-          whiteSpace: 'nowrap',
-          fontSize: '10px',
-          fontFamily: 'monospace',
-        }}
-      />
+    <div className="h-full overflow-hidden">
       <div style={{ transform: `translateY(${-scrollTop}px)` }}>
         {sequences.map((seq, idx) => {
-          // Blank gap row between master group and pdb group -- no labels, no events.
+          // ── A group head (a named spacer), or a blank gap ──
           if (seq.originType === 'spacer') {
+            if (!seq.name) return <div key={seq.id} style={{ height: rowHeight }} aria-hidden="true" />;
+            const collapsible = seq.id === REFERENCE_HEAD_ID && onShowMastersChange != null;
             return (
               <div
                 key={seq.id}
+                className="hb-g-row hb-g-head"
                 style={{ height: rowHeight }}
-                aria-hidden="true"
-              />
+                role={collapsible ? 'button' : undefined}
+                onClick={collapsible ? () => onShowMastersChange(!showMasters) : undefined}
+                title={collapsible ? (showMasters ? 'Hide the reference sequences' : 'Show the reference sequences') : undefined}
+              >
+                {collapsible && <span className="hb-g-car" data-open={showMasters ? '' : undefined}>{'▶'}</span>}
+                <span className="hb-sec-title">{seq.name}</span>
+                <span className="hb-sec-rule" />
+                {seq.layerLabel && <span className="hb-sec-meta">{seq.layerLabel}</span>}
+              </div>
             );
           }
 
-          const isAux = seq.originType === 'auxiliary';
-          const ck = chainKeyForSequence(seq);
-          const isPdb = seq.originType === 'pdb';
-          const isMaster = seq.originType === 'master';
-          const isSelected = ck ? ck === selectedChainKey : seq.id === selectedId;
-          const isHovered = ck ? ck === hoveredChainKey : false;
-          const isLastMaster = idx === lastMasterIndex && hasMasters;
-          // "First PDB" = the first pdb row after the master group (or after the spacer that follows it).
-          const prevSeq = idx > 0 ? sequences[idx - 1] : null;
-          const isFirstPdb = isPdb && (!prevSeq || prevSeq.originType === 'master' || prevSeq.originType === 'spacer');
-
-          // Check if this PDB row is expanded (has visible auxiliary sub-rows)
-          const isExpanded = isPdb && expandedSequences?.has(seq.id);
-          // Check if next row is NOT an auxiliary of the same parent (= last aux in group)
-          const isLastAux = isAux && (
-            idx === sequences.length - 1 ||
-            sequences[idx + 1]?.parentSequenceId !== seq.parentSequenceId
-          );
-
-          // ── Auxiliary track label ──
-          if (isAux) {
+          // ── A track row: a layer of its chain (variants, a ligand site, a PTM type) or a global track ──
+          if (seq.originType === 'auxiliary') {
             const desc = seq.layerType ? parseLayerType(seq.layerType) : null;
             const chainKey = seq.parentSequenceId ?? '';
             const chainVis = annotationChains[chainKey]?.visibility;
@@ -317,97 +277,68 @@ export function MSALabels({
               dispatch(toggleModificationType({ chainKey, modType: desc.id }));
             };
 
-            const EyeIcon = layerActive ? Eye : EyeOff;
-
-            // Build a color swatch (or swatches) for the aux row based on layer kind.
-            // - ligand: one swatch keyed by ligandId (look up the site to resolve ligandId from site.id)
-            // - ptm:    one swatch keyed by modification type (desc.id)
-            // - variants: three tiny swatches for SUB/INS/DEL (one row contains all three types)
+            // The row's swatch, in the colour its marks are drawn with. Chain layers open the
+            // colour picker; a variants row has one swatch per variant type.
             let swatches: React.ReactNode = null;
             if (desc?.kind === 'ligand' && desc.id) {
               const site = annotationChains[chainKey]?.data?.ligandSites.find(s => s.id === desc.id);
               const ligandId = site?.ligandId;
               if (ligandId) {
                 const color = resolveLigandColor(ligandOverrides, ligandId);
-                const isOverridden = Boolean(ligandOverrides[ligandId]);
                 swatches = (
                   <ColorSwatchPicker
                     color={color}
-                    isOverridden={isOverridden}
+                    isOverridden={Boolean(ligandOverrides[ligandId])}
                     onChange={(hex) => dispatch(setLigandColorOverride({ key: ligandId, color: hex }))}
                     onReset={() => dispatch(clearLigandColorOverride(ligandId))}
                     title={`Color for ${ligandId}`}
                   >
-                    <span
-                      className="inline-block w-2 h-2 rounded-sm flex-shrink-0"
-                      style={{ backgroundColor: color }}
-                    />
+                    <span className="hb-sw" style={{ backgroundColor: color }} />
                   </ColorSwatchPicker>
                 );
               }
             } else if (desc?.kind === 'ptm' && desc.id) {
-              const color = resolveModificationColor(modificationOverrides, desc.id);
-              const isOverridden = Boolean(modificationOverrides[desc.id]);
               const modType = desc.id;
+              const color = resolveModificationColor(modificationOverrides, modType);
               swatches = (
                 <ColorSwatchPicker
                   color={color}
-                  isOverridden={isOverridden}
+                  isOverridden={Boolean(modificationOverrides[modType])}
                   onChange={(hex) => dispatch(setModificationColorOverride({ key: modType, color: hex }))}
                   onReset={() => dispatch(clearModificationColorOverride(modType))}
                   title={`Color for ${modType}`}
                 >
-                  <span
-                    className="inline-block w-2 h-2 rounded-full flex-shrink-0"
-                    style={{ backgroundColor: color }}
-                  />
+                  <span className="hb-sw" style={{ backgroundColor: color }} />
                 </ColorSwatchPicker>
               );
             } else if (desc?.kind === 'track' && trackEntry) {
               const paint = trackEntry.spec.paint;
-              if (paint.kind === 'flat') {
-                swatches = (
-                  <span
-                    className="inline-block w-2 h-2 rounded-sm flex-shrink-0 border border-white/50"
-                    style={{ backgroundColor: paint.color }}
-                    title={`Track paint: ${paint.color}`}
-                  />
-                );
-              } else {
-                // byField: show a multi-segment chip from the palette's first few values
-                const chips = Object.values(paint.palette).slice(0, 3);
-                swatches = (
-                  <span className="inline-flex items-center gap-0.5 flex-shrink-0" title="By-field paint">
-                    {chips.map((c, i) => (
-                      <span
-                        key={i}
-                        className="inline-block w-1.5 h-2 rounded-[1px]"
-                        style={{ backgroundColor: c }}
-                      />
-                    ))}
-                  </span>
-                );
-              }
+              swatches = paint.kind === 'flat' ? (
+                <span className="hb-sw" style={{ backgroundColor: paint.color }} title={`Track paint: ${paint.color}`} />
+              ) : (
+                // byField: the palette's first few values
+                <span className="inline-flex items-center gap-px flex-shrink-0" title="By-field paint">
+                  {Object.values(paint.palette).slice(0, 3).map((c, i) => (
+                    <span key={i} className="inline-block w-[3px] h-[7px] rounded-[1px]" style={{ backgroundColor: c }} />
+                  ))}
+                </span>
+              );
             } else if (desc?.kind === 'variants') {
               const types: VariantType[] = ['substitution', 'insertion', 'deletion'];
               swatches = (
-                <span className="inline-flex items-center gap-0.5 flex-shrink-0">
+                <span className="inline-flex items-center gap-px flex-shrink-0">
                   {types.map(t => {
                     const color = resolveVariantColor(variantOverrides, t);
-                    const isOverridden = Boolean(variantOverrides[t]);
                     return (
                       <ColorSwatchPicker
                         key={t}
                         color={color}
-                        isOverridden={isOverridden}
+                        isOverridden={Boolean(variantOverrides[t])}
                         onChange={(hex) => dispatch(setVariantColorOverride({ key: t, color: hex }))}
                         onReset={() => dispatch(clearVariantColorOverride(t))}
                         title={`Color for ${t}`}
                       >
-                        <span
-                          className="inline-block w-1.5 h-2 rounded-[1px]"
-                          style={{ backgroundColor: color }}
-                        />
+                        <span className="inline-block w-[3px] h-[7px] rounded-[1px]" style={{ backgroundColor: color }} />
                       </ColorSwatchPicker>
                     );
                   })}
@@ -415,90 +346,97 @@ export function MSALabels({
               );
             }
 
-            // Unified aux row layout: all aux rows (variants, ligands, PTMs)
-            // get the indented "quote" border so they visually nest under their
-            // parent chain. PTM rows additionally get an X to deselect the type.
             const isPtmRow = desc?.kind === 'ptm';
             const isTrackRow = desc?.kind === 'track';
             const isDeletable = isPtmRow || isTrackRow;
             // Emphasized when the matching row in the residue popup's
             // "Currently in tracks" list is hovered.
             const isTrackHovered = isTrackRow && !!trackEntry && hoveredTrackId === trackEntry.spec.id;
+            const familyLoaded = !trackEntry || displayedFamilies.has(trackEntry.spec.family);
+
+            // What kind of layer, then which one.
+            const kindLabel =
+              desc?.kind === 'variants' ? 'Variants'
+              : desc?.kind === 'ligand' ? 'Site'
+              : desc?.kind === 'ptm' ? 'PTM'
+              : `${FAMILY_GREEK[seq.family ?? ''] ?? ''} Track`.trim();
+            const which = desc?.kind === 'variants' ? 'structural' : seq.name;
+            const count =
+              trackEntry?.isLoading ? '…'
+              : trackEntry?.error ? 'error'
+              : seq.layerCount != null ? seq.layerCount.toLocaleString()
+              : null;
+            const hasInfo = isTrackRow ? Boolean(trackEntry) : Boolean(desc);
+            const EyeIcon = layerActive ? Eye : EyeOff;
+
             return (
               <div
                 key={seq.id}
-                className={`
-                  flex items-center gap-1 pl-3 pr-1.5 select-none whitespace-nowrap
-                  text-[9px] font-mono transition-colors
-                  ${isTrackHovered ? 'bg-amber-100/80' : 'bg-gray-50/80'}
-                  ${isLastAux ? 'border-b border-gray-200' : ''}
-                `}
-                style={{
-                  height: rowHeight,
-                  lineHeight: `${rowHeight}px`,
-                  borderLeft: `2px solid ${isTrackHovered ? '#f59e0b' : '#d1d5db'}`,
-                }}
-                title={seq.layerLabel ?? seq.name}
+                data-r={idx}
+                className="hb-g-row hb-g-trk"
+                data-on={isTrackHovered ? '' : undefined}
+                data-dim={!layerActive || !familyLoaded ? '' : undefined}
+                style={{ height: rowHeight }}
+                title={`${seq.layerLabel ?? seq.name}${familyLoaded ? '' : ' (its family is not in this alignment)'}`}
               >
-                <button
-                  onClick={handleToggleLayer}
-                  title={layerActive ? 'Hide overpaint' : 'Show overpaint'}
-                  className={`flex-shrink-0 p-0 ${layerActive ? 'text-gray-400' : 'text-gray-300'} hover:text-gray-600`}
-                >
-                  <EyeIcon size={9} />
-                </button>
                 {swatches}
+                <span className="hb-g-sub">{kindLabel}</span>
+                <span className="hb-g-name">{which}</span>
                 {isTrackRow && trackEntry?.spec.source === 'ai' && (
-                  <span
-                    className="inline-flex items-center px-1 rounded-sm bg-violet-100 text-violet-700 font-semibold tracking-wider"
-                    style={{ fontSize: '7px', lineHeight: '11px' }}
-                    title="Added by the assistant — click X to remove"
-                  >
-                    AI
+                  <span className="hb-tag" title="Added by the assistant">AI</span>
+                )}
+                <span className="hb-g-end">
+                  {count != null && <span className="hb-g-n">{count}</span>}
+                  <span className="hb-g-acts">
+                    {hasInfo && (
+                      <button
+                        type="button"
+                        className="hb-icon-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          if (isTrackRow && trackEntry) {
+                            setOpenTrackInfo(prev => (prev?.id === trackEntry.spec.id ? null : { id: trackEntry.spec.id, rect }));
+                          } else {
+                            setOpenChainAuxInfo(prev => (prev?.seqId === seq.id ? null : { seqId: seq.id, rect }));
+                          }
+                        }}
+                        title={isTrackRow ? 'Show how this track was built' : 'Show details'}
+                      >
+                        <Info size={10} strokeWidth={1.5} />
+                      </button>
+                    )}
+                    {isDeletable && (
+                      <button
+                        type="button"
+                        className="hb-icon-btn"
+                        onClick={handleDeleteLayer}
+                        title={isTrackRow ? 'Remove this track' : 'Remove this PTM track'}
+                      >
+                        <X size={10} strokeWidth={1.5} />
+                      </button>
+                    )}
                   </span>
-                )}
-                <span className={layerActive ? 'text-gray-400' : 'text-gray-300'}>
-                  {seq.layerLabel ?? seq.name}
+                  <button
+                    type="button"
+                    className={`hb-icon-btn hb-g-eye ${layerActive ? '' : 'hb-g-keep'}`}
+                    onClick={handleToggleLayer}
+                    title={layerActive ? 'Hide its colour' : 'Show its colour'}
+                  >
+                    <EyeIcon size={10} strokeWidth={1.5} />
+                  </button>
                 </span>
-                {/* Info popover trigger: tracks open TrackInfoPopover (FilterSpec
-                    builder details); chain-scoped aux rows open ChainAuxInfoPopover
-                    (species selection, source breakdown, etc.) so PTM/ligand/variants
-                    rows get parity with the global track info chip. */}
-                {(isTrackRow ? Boolean(trackEntry) : Boolean(desc)) && (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                      if (isTrackRow && trackEntry) {
-                        setOpenTrackInfo(prev =>
-                          prev?.id === trackEntry.spec.id ? null : { id: trackEntry.spec.id, rect }
-                        );
-                      } else {
-                        setOpenChainAuxInfo(prev =>
-                          prev?.seqId === seq.id ? null : { seqId: seq.id, rect }
-                        );
-                      }
-                    }}
-                    title={isTrackRow ? 'Show how this track was built' : 'Show details'}
-                    className="ml-auto flex-shrink-0 p-0 text-gray-300 hover:text-blue-500"
-                  >
-                    <Info size={9} />
-                  </button>
-                )}
-                {isDeletable && (
-                  <button
-                    onClick={handleDeleteLayer}
-                    title={isTrackRow ? 'Remove this track' : 'Remove this PTM track'}
-                    className="flex-shrink-0 p-0 text-gray-300 hover:text-red-500"
-                  >
-                    <X size={9} />
-                  </button>
-                )}
               </div>
             );
           }
 
-          // ── Primary sequence label (master, pdb, etc.) ──
+          // ── A sequence row: a reference sequence, or a structure's chain ──
+          const ck = chainKeyForSequence(seq);
+          const isPdb = seq.originType === 'pdb';
+          const isSelected = ck ? ck === selectedChainKey : seq.id === selectedId;
+          const isHovered = ck ? ck === hoveredChainKey : false;
+          const isExpanded = isPdb && expandedSequences?.has(seq.id);
+          const isPrimary = ck != null && ck === primaryChainKey;
           const parsed = parseLabel(seq);
           const isChainVisible = isPdb && ck
             ? (visibleChainKeys ? visibleChainKeys.has(ck) : true)
@@ -508,131 +446,81 @@ export function MSALabels({
           return (
             <div
               key={seq.id}
+              data-r={idx}
+              className="hb-g-row"
+              data-on={isSelected ? '' : undefined}
+              data-hot={isHovered ? '' : undefined}
+              data-dim={!isChainVisible ? '' : undefined}
               onClick={() => isPdb && handleClick(seq)}
               onMouseEnter={() => handleMouseEnter(seq)}
               onMouseLeave={handleMouseLeave}
-              className={`
-                flex items-center gap-1 px-1.5 select-none whitespace-nowrap
-                text-[10px] font-mono transition-colors
-                ${isSelected
-                  ? 'bg-green-100 text-green-800 font-medium'
-                  : isHovered
-                    ? 'bg-green-50 text-gray-700'
-                    : isMaster
-                      ? 'text-gray-400'
-                      : 'text-gray-600'
-                }
-                ${isPdb && !isSelected && !isHovered ? 'hover:bg-gray-100' : ''}
-                ${isPdb && !isFirstPdb ? 'border-t border-gray-300' : ''}
-                ${isFirstPdb ? 'font-semibold' : ''}
-                ${isPdb && !isChainVisible ? 'opacity-40' : ''}
-              `}
-              style={{
-                height: rowHeight,
-                lineHeight: `${rowHeight}px`,
-                cursor: isPdb ? 'pointer' : 'default',
-              }}
+              style={{ height: rowHeight, cursor: isPdb ? 'pointer' : 'default' }}
               title={seq.name}
             >
-              {/* Tool cluster: uniform h-4 buttons grouped on the left of every PDB row. */}
-              {isPdb && (
-                <div className="flex items-center gap-0.5 flex-shrink-0">
+              {isPdb ? (
+                <>
                   {onToggleExpand && (
                     <button
                       type="button"
-                      onMouseDown={(e) => e.stopPropagation()}
+                      className="hb-g-car"
+                      data-open={isExpanded ? '' : undefined}
+                      onMouseDown={stop}
                       onClick={(e) => { e.stopPropagation(); onToggleExpand(seq.id); }}
-                      title={isExpanded ? 'Collapse chain' : 'Expand chain (variants, ligands)'}
-                      className="w-4 h-4 inline-flex items-center justify-center rounded text-gray-400 hover:text-gray-800 hover:bg-gray-100 transition-colors"
+                      title={isExpanded ? 'Fold its tracks' : 'Unfold its tracks (variants, ligand sites, PTMs)'}
                     >
-                      {isExpanded ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
+                      {'▶'}
                     </button>
                   )}
-                  {ck && onToggleChainVisibility && (
-                    <button
-                      type="button"
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onClick={(e) => { e.stopPropagation(); onToggleChainVisibility(ck); }}
-                      title={isChainVisible ? 'Hide chain in 3D view' : 'Show chain in 3D view'}
-                      className={`w-4 h-4 inline-flex items-center justify-center rounded hover:bg-gray-100 transition-colors ${
-                        isChainVisible ? 'text-gray-400 hover:text-gray-800' : 'text-gray-300 hover:text-gray-500'
-                      }`}
-                    >
-                      <VisEyeIcon size={10} />
-                    </button>
-                  )}
-                  {(() => {
-                    if (!ck || !onRemoveAlignedChain) return null;
-                    const isPrimary = !!(primaryPdbId && primaryChainId
-                      && ck === makeChainKey(primaryPdbId, primaryChainId));
-                    if (isPrimary) return null;
-                    return (
+                  <span className="hb-pip" style={{ background: getHexForFamily(seq.family) }} />
+                  <span className="hb-g-name" style={{ fontWeight: isPrimary ? 600 : 500 }}>{parsed.structure}</span>
+                  {parsed.isotype && <span className="hb-tag">{parsed.isotype}</span>}
+                  {parsed.species && <span className="hb-g-org">{parsed.species}</span>}
+                  <span className="hb-g-end">
+                    <span className="hb-g-acts">
+                      {ck && <PerChainPtmDropdown chainKey={ck} />}
+                      {ck && onRemoveAlignedChain && !isPrimary && (
+                        <button
+                          type="button"
+                          className="hb-icon-btn"
+                          onMouseDown={stop}
+                          onClick={(e) => { e.stopPropagation(); onRemoveAlignedChain(ck); }}
+                          title="Remove this aligned chain"
+                        >
+                          <X size={10} strokeWidth={1.5} />
+                        </button>
+                      )}
+                    </span>
+                    {ck && onToggleChainVisibility && (
                       <button
                         type="button"
-                        onMouseDown={(e) => e.stopPropagation()}
-                        onClick={(e) => { e.stopPropagation(); onRemoveAlignedChain(ck); }}
-                        title="Remove alignment"
-                        className="w-4 h-4 inline-flex items-center justify-center rounded text-gray-300 hover:text-red-500 hover:bg-red-50 transition-colors"
+                        className={`hb-icon-btn hb-g-eye ${isChainVisible ? '' : 'hb-g-keep'}`}
+                        onMouseDown={stop}
+                        onClick={(e) => { e.stopPropagation(); onToggleChainVisibility(ck); }}
+                        title={isChainVisible ? 'Hide in 3D' : 'Show in 3D'}
                       >
-                        <X size={10} />
+                        <VisEyeIcon size={10} strokeWidth={1.5} />
                       </button>
-                    );
-                  })()}
-                  {ck && <PerChainPtmDropdown chainKey={ck} />}
-                </div>
+                    )}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="hb-g-name">{parsed.name}</span>
+                  {parsed.species && <span className="hb-g-sub">{parsed.species}</span>}
+                </>
               )}
-
-              {/* Text labels: truncate when the labels column is narrow. */}
-              <div
-                className="flex items-center gap-1 min-w-0 flex-1 overflow-hidden"
-                style={{ marginLeft: isPdb ? 6 : 0 }}
-              >
-                <span
-                  className="whitespace-nowrap overflow-hidden text-ellipsis"
-                  style={{ display: 'block', width: '100%' }}
-                >
-                  {parsed.family && (
-                    <span className="text-gray-500 mr-1">{parsed.family}</span>
-                  )}
-                  {parsed.structure && (
-                    <span className="text-gray-700 mr-1">{parsed.structure}</span>
-                  )}
-                  {parsed.isotype && (
-                    <span className="text-blue-500 mr-1">{parsed.isotype}</span>
-                  )}
-                  {parsed.name && (
-                    <span className={`mr-1 ${isMaster ? 'text-gray-500' : 'text-gray-700'}`}>
-                      {parsed.name}
-                    </span>
-                  )}
-                  {parsed.species && (
-                    <span className="text-gray-400">{parsed.species}</span>
-                  )}
-                </span>
-              </div>
             </div>
           );
         })}
+
         {onAddAlignment && (
-          <button
-            onClick={onAddAlignment}
-            className="flex items-center gap-1 px-1.5 w-full text-[9px] text-gray-400 hover:text-blue-500 hover:bg-blue-50/50 transition-colors"
-            style={{ height: rowHeight, lineHeight: `${rowHeight}px` }}
-          >
-            <Plus size={10} />
-            <span>add polymer</span>
+          <button type="button" className="hb-g-row hb-g-ghost" style={{ height: rowHeight }} onClick={onAddAlignment}>
+            + add polymer
           </button>
         )}
-
-        {/* Annotation track surfaces:
-              - Custom track: full FilterSpec builder modal (Phase 3)
-              - Presets disclosure: quick smoke-test surface (kept for now) */}
         <TrackPanelFooter rowHeight={rowHeight} sequences={sequences} />
       </div>
 
-      {/* Track info popover: shows the FilterSpec underlying a track row when
-          the user clicks its Info button. Portal-rendered so it can overflow
-          the narrow label column. */}
       {openTrackInfo && (() => {
         const entry = allTracks.find(t => t.spec.id === openTrackInfo.id);
         if (!entry) return null;
@@ -645,8 +533,6 @@ export function MSALabels({
         );
       })()}
 
-      {/* Chain-scoped aux info popover: same role as TrackInfoPopover but for
-          variants / ligand / PTM rows that aren't global tracks. */}
       {openChainAuxInfo && (() => {
         const seq = sequences.find(s => s.id === openChainAuxInfo.seqId);
         if (!seq || !seq.layerType) return null;
@@ -671,7 +557,7 @@ export function MSALabels({
 }
 
 // ---------------------------------------------------------------------------
-// Track panel footer — "Custom track" button (opens modal) + presets disclosure
+// Track panel footer: the "add variants track" row, which opens the FilterSpec builder.
 // ---------------------------------------------------------------------------
 
 function TrackPanelFooter({ rowHeight, sequences }: { rowHeight: number; sequences: MsaSequence[] }) {
@@ -694,19 +580,14 @@ function TrackPanelFooter({ rowHeight, sequences }: { rowHeight: number; sequenc
   return (
     <>
       <button
-        onClick={() => canOpen && setDialogOpen(true)}
+        type="button"
+        className="hb-g-row hb-g-ghost"
+        style={{ height: rowHeight }}
+        onClick={() => setDialogOpen(true)}
         disabled={!canOpen}
         title={canOpen ? `Add a variants track for ${activeFamily?.replace('tubulin_', '')}` : 'Load a chain first'}
-        className={`
-          flex items-center gap-1 px-1.5 w-full text-[9px] transition-colors
-          ${canOpen
-            ? 'text-gray-400 hover:text-emerald-600 hover:bg-emerald-50/50'
-            : 'text-gray-300 cursor-not-allowed'}
-        `}
-        style={{ height: rowHeight, lineHeight: `${rowHeight}px` }}
       >
-        <Plus size={10} />
-        <span>add variants track</span>
+        + add variants track
       </button>
       {dialogOpen && activeFamily && (
         <AddTrackDialog
@@ -719,9 +600,105 @@ function TrackPanelFooter({ rowHeight, sequences }: { rowHeight: number; sequenc
 }
 
 // ---------------------------------------------------------------------------
-// TrackInfoPopover — shows the FilterSpec details for a track row.
-// Portal-rendered, positioned to the right of the anchor button so it can
-// overflow the narrow label column. Closes on click-outside or X.
+// The info pop-up of a track row: a Rule-ladder head, label / value rows, a foot line.
+// Portal-rendered beside its button so it can leave the narrow gutter. Closes on a click
+// outside, Esc, or its X.
+// ---------------------------------------------------------------------------
+
+interface InfoRow {
+  label: string;
+  value: React.ReactNode;
+}
+
+const POPOVER_WIDTH = 320;
+
+const chips = (values: Array<string | number>) => (
+  <span className="flex flex-wrap gap-[3px]">
+    {values.map((v, i) => <span key={`${v}-${i}`} className="hb-tag">{String(v)}</span>)}
+  </span>
+);
+
+function InfoPopover({
+  title,
+  accent,
+  rows,
+  foot,
+  footId,
+  anchorRect,
+  onClose,
+}: {
+  title: string;
+  accent?: React.ReactNode;
+  rows: InfoRow[];
+  foot: React.ReactNode;
+  footId: string;
+  anchorRect: DOMRect;
+  onClose: () => void;
+}) {
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onMouseDown = (e: MouseEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) onClose();
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    // Attached a tick late, so the click that opened the pop-up does not close it.
+    const handle = setTimeout(() => document.addEventListener('mousedown', onMouseDown), 0);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      clearTimeout(handle);
+      document.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [onClose]);
+
+  // To the right of the button; on the left when the right edge is too close.
+  const margin = 8;
+  const wouldOverflow = anchorRect.right + margin + POPOVER_WIDTH > window.innerWidth;
+  const left = wouldOverflow
+    ? Math.max(margin, anchorRect.left - POPOVER_WIDTH - margin)
+    : anchorRect.right + margin;
+  const top = Math.min(Math.max(margin, anchorRect.top), window.innerHeight - 400);
+
+  return createPortal(
+    <div
+      ref={popoverRef}
+      className="hb-pop fixed z-50 flex flex-col"
+      style={{ top, left, width: POPOVER_WIDTH, maxHeight: 'min(400px, calc(100vh - 48px))' }}
+    >
+      <div className="hb-sec-head flex-shrink-0 pl-[11px] pr-1.5 pt-1.5">
+        {accent}
+        <span className="hb-sec-title min-w-0 overflow-hidden text-ellipsis" title={title}>{title}</span>
+        <span className="hb-sec-rule" />
+        <button type="button" className="hb-icon-btn" style={{ width: 16, height: 16 }} onClick={onClose} title="Close">
+          <X size={10} strokeWidth={1.5} />
+        </button>
+      </div>
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5 px-[11px] py-2 overflow-y-auto min-h-0">
+        {rows.map((r, i) => (
+          <Fragment key={i}>
+            <span className="hb-label">{r.label}</span>
+            <span className="min-w-0">{r.value}</span>
+          </Fragment>
+        ))}
+      </div>
+      <div className="flex-shrink-0 flex items-center justify-between gap-3 px-[11px] py-1.5 border-t border-hb-line">
+        <span className="hb-label">{foot}</span>
+        <span className="hb-label min-w-0 overflow-hidden text-ellipsis normal-case" style={{ color: 'var(--hb-ink-4)' }} title={footId}>
+          {footId}
+        </span>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+const counted = (n: number, unit: string) => (
+  <><span className="hb-val">{n.toLocaleString()}</span> {unit}{n === 1 ? '' : 's'}</>
+);
+
+// ---------------------------------------------------------------------------
+// TrackInfoPopover: the FilterSpec a global track was built from.
 // ---------------------------------------------------------------------------
 
 function TrackInfoPopover({
@@ -733,60 +710,19 @@ function TrackInfoPopover({
   anchorRect: DOMRect;
   onClose: () => void;
 }) {
-  const popoverRef = useRef<HTMLDivElement>(null);
-
-  // Click-outside to close
-  useEffect(() => {
-    const onMouseDown = (e: MouseEvent) => {
-      if (!popoverRef.current) return;
-      if (popoverRef.current.contains(e.target as Node)) return;
-      onClose();
-    };
-    // Defer the listener attach by one tick so the click that OPENED the
-    // popover doesn't immediately close it.
-    const handle = setTimeout(() => {
-      document.addEventListener('mousedown', onMouseDown);
-    }, 0);
-    return () => {
-      clearTimeout(handle);
-      document.removeEventListener('mousedown', onMouseDown);
-    };
-  }, [onClose]);
-
-  // ESC to close
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   const spec = entry.spec.filters;
   const paint = entry.spec.paint;
 
-  // Build a row list from non-empty filter fields. Each row is [label, value-renderer].
-  // Generic over the discriminated FilterSpec — only render keys that are
-  // present and non-empty on the active variant.
-  const rows: Array<{ label: string; value: React.ReactNode }> = [];
-  rows.push({ label: 'Kind', value: <span className="font-mono">{spec.kind}</span> });
-  rows.push({ label: 'Family', value: <span className="font-mono">{spec.family.replace('tubulin_', '')}</span> });
-
+  // One row per filter field that is present and non-empty on the active FilterSpec variant.
+  const rows: InfoRow[] = [
+    { label: 'Kind', value: <span className="hb-val">{spec.kind}</span> },
+    { label: 'Family', value: <span className="hb-val">{spec.family.replace('tubulin_', '')}</span> },
+  ];
   const pushChips = (label: string, values: (string | number)[] | undefined) => {
-    if (!values || values.length === 0) return;
-    rows.push({
-      label,
-      value: (
-        <span className="flex flex-wrap gap-0.5">
-          {values.map((v, i) => (
-            <span
-              key={`${v}-${i}`}
-              className="px-1 py-px rounded border border-gray-200 bg-gray-50 text-[9px] font-mono"
-            >
-              {String(v)}
-            </span>
-          ))}
-        </span>
-      ),
-    });
+    if (values && values.length > 0) rows.push({ label, value: chips(values) });
+  };
+  const pushRange = (range: [number, number] | null | undefined) => {
+    if (range) rows.push({ label: 'Position range', value: <span className="hb-val">{range[0]}–{range[1]}</span> });
   };
 
   if (spec.kind === 'variants') {
@@ -797,14 +733,9 @@ function TrackInfoPopover({
     pushChips('Co-occurs PTM', spec.co_occurs_with_mod_type);
     pushChips('Species', spec.species_names);
     pushChips('Phenotype contains', spec.phenotype_contains);
-    if (spec.position_range) {
-      rows.push({
-        label: 'Position range',
-        value: <span className="font-mono">{spec.position_range[0]}–{spec.position_range[1]}</span>,
-      });
-    }
+    pushRange(spec.position_range);
     if (spec.indel_present != null) {
-      rows.push({ label: 'Indel only', value: <span>{spec.indel_present ? 'yes' : 'no'}</span> });
+      rows.push({ label: 'Indel only', value: <span className="hb-val">{spec.indel_present ? 'yes' : 'no'}</span> });
     }
   } else if (spec.kind === 'modifications') {
     pushChips('Mod types', spec.modification_types);
@@ -813,100 +744,38 @@ function TrackInfoPopover({
     pushChips('Species names', spec.species_names);
     pushChips('Evidence source', spec.evidence_source);
     pushChips('Phenotype contains', spec.phenotype_contains);
-    if (spec.position_range) {
-      rows.push({ label: 'Position range', value: <span className="font-mono">{spec.position_range[0]}–{spec.position_range[1]}</span> });
-    }
+    pushRange(spec.position_range);
     if (spec.co_occurs_with_variant) {
-      rows.push({ label: 'Co-occurs with variant', value: <span>yes</span> });
+      rows.push({ label: 'Co-occurs with variant', value: <span className="hb-val">yes</span> });
     }
   } else if (spec.kind === 'binding_contacts') {
     pushChips('Chemical IDs', spec.chemical_ids);
     pushChips('Structure IDs', spec.structure_ids);
   }
 
-  // Position popover to the right of the anchor; if too close to right edge,
-  // flip to the left side instead.
-  const POPOVER_WIDTH = 320;
-  const margin = 8;
-  const wouldOverflow = anchorRect.right + margin + POPOVER_WIDTH > window.innerWidth;
-  const left = wouldOverflow
-    ? Math.max(margin, anchorRect.left - POPOVER_WIDTH - margin)
-    : anchorRect.right + margin;
-  const top = Math.min(
-    Math.max(margin, anchorRect.top),
-    window.innerHeight - 400,  // leave room for the popover height
-  );
-
   const matched = entry.resolved?.length;
 
-  return createPortal(
-    <div
-      ref={popoverRef}
-      className="fixed z-50 bg-white border border-gray-200 rounded-md shadow-lg text-[10px] text-gray-700"
-      style={{ top, left, width: POPOVER_WIDTH, maxHeight: 'min(400px, calc(100vh - 48px))' }}
-    >
-      {/* Header */}
-      <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-gray-100">
-        <div className="flex items-center gap-1.5 min-w-0">
-          {paint.kind === 'flat' && (
-            <span
-              className="w-2.5 h-2.5 rounded-sm flex-shrink-0 border border-white/50"
-              style={{ backgroundColor: paint.color }}
-            />
-          )}
-          <span className="font-semibold text-gray-800 truncate" title={entry.spec.label}>
-            {entry.spec.label}
-          </span>
-        </div>
-        <button
-          onClick={onClose}
-          className="flex-shrink-0 p-0.5 text-gray-400 hover:text-gray-700"
-          title="Close"
-        >
-          <X size={10} />
-        </button>
-      </div>
-
-      {/* Body */}
-      <div className="px-2.5 py-1.5 overflow-y-auto" style={{ maxHeight: 320 }}>
-        <table className="w-full">
-          <tbody>
-            {rows.map((r, i) => (
-              <tr key={i} className="align-top">
-                <td className="text-[9px] uppercase tracking-wider text-gray-400 pr-2 py-0.5 whitespace-nowrap">
-                  {r.label}
-                </td>
-                <td className="py-0.5">{r.value}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Footer */}
-      <div className="flex items-center justify-between px-2.5 py-1.5 border-t border-gray-100 bg-gray-50/50">
-        <span className="text-[9px] text-gray-500">
-          {entry.isLoading
-            ? 'resolving…'
-            : entry.error
-              ? <span className="text-red-500">error</span>
-              : matched != null
-                ? <><span className="font-semibold text-gray-700">{matched}</span> position{matched === 1 ? '' : 's'} matched</>
-                : 'not yet resolved'}
-        </span>
-        <span className="text-[9px] text-gray-300 font-mono truncate" title={entry.spec.id}>
-          {entry.spec.id.slice(0, 14)}…
-        </span>
-      </div>
-    </div>,
-    document.body,
+  return (
+    <InfoPopover
+      title={entry.spec.label}
+      accent={paint.kind === 'flat' ? <span className="hb-sw" style={{ backgroundColor: paint.color }} /> : undefined}
+      rows={rows}
+      foot={
+        entry.isLoading ? 'resolving…'
+        : entry.error ? <span style={{ color: 'var(--hb-bad-ink)' }}>error</span>
+        : matched != null ? <>{counted(matched, 'position')} matched</>
+        : 'not yet resolved'
+      }
+      footId={entry.spec.id}
+      anchorRect={anchorRect}
+      onClose={onClose}
+    />
   );
 }
 
 // ---------------------------------------------------------------------------
-// ChainAuxInfoPopover — describes a chain-scoped aux row (variants / ligand /
-// PTM). Same visual shell as TrackInfoPopover but reads the chain's annotation
-// data + visibility instead of a TrackEntry's FilterSpec.
+// ChainAuxInfoPopover: a chain-scoped row (variants / ligand / PTM), read from the chain's
+// annotation data and visibility.
 // ---------------------------------------------------------------------------
 
 function ChainAuxInfoPopover({
@@ -924,114 +793,60 @@ function ChainAuxInfoPopover({
   anchorRect: DOMRect;
   onClose: () => void;
 }) {
-  const popoverRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const onMouseDown = (e: MouseEvent) => {
-      if (!popoverRef.current) return;
-      if (popoverRef.current.contains(e.target as Node)) return;
-      onClose();
-    };
-    const handle = setTimeout(() => {
-      document.addEventListener('mousedown', onMouseDown);
-    }, 0);
-    return () => {
-      clearTimeout(handle);
-      document.removeEventListener('mousedown', onMouseDown);
-    };
-  }, [onClose]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  // ── Build the header (title + accent swatch) and body rows per layer kind ──
+  const ligandOverrides = useAppSelector(selectLigandOverrides);
+  const modificationOverrides = useAppSelector(selectModificationOverrides);
 
   let title = '';
-  let accent: React.ReactNode = null;
-  const rows: Array<{ label: string; value: React.ReactNode }> = [];
-  let footerCount: { n: number; unit: string } | null = null;
+  let accent: React.ReactNode = undefined;
+  let foot: React.ReactNode = '';
+  const rows: InfoRow[] = [{ label: 'Chain', value: <span className="hb-val">{chainKey}</span> }];
 
-  const pushChips = (label: string, values: (string | number)[]) => {
-    if (values.length === 0) return;
-    rows.push({
-      label,
-      value: (
-        <span className="flex flex-wrap gap-0.5">
-          {values.map((v, i) => (
-            <span
-              key={`${v}-${i}`}
-              className="px-1 py-px rounded border border-gray-200 bg-gray-50 text-[9px] font-mono"
-            >
-              {String(v)}
-            </span>
-          ))}
-        </span>
-      ),
-    });
-  };
-
-  rows.push({ label: 'Chain', value: <span className="font-mono">{chainKey}</span> });
   if (data.family) {
-    rows.push({
-      label: 'Family',
-      value: <span className="font-mono">{data.family.replace('tubulin_', '')}</span>,
-    });
+    rows.push({ label: 'Family', value: <span className="hb-val">{data.family.replace('tubulin_', '')}</span> });
   }
   if (data.speciesFullName) {
     rows.push({
       label: 'Source organism',
-      value: <span className="italic">{data.speciesFullName}{data.taxId != null ? ` (tax ${data.taxId})` : ''}</span>,
+      value: (
+        <span>
+          <i>{data.speciesFullName}</i>
+          {data.taxId != null && <span className="hb-val" style={{ color: 'var(--hb-ink-3)' }}> tax {data.taxId}</span>}
+        </span>
+      ),
     });
   }
 
   if (desc.kind === 'variants') {
     title = 'Variants';
-    accent = <span className="inline-block w-2.5 h-2.5 rounded-sm bg-orange-400 border border-white/50" />;
-    const structural = data.variants.filter(v => v.source === 'structural');
-    const literature = data.variants.filter(v => v.source === 'morisette');
-    const otherSources = data.variants.filter(v => v.source !== 'structural' && v.source !== 'morisette');
     const byType: Record<string, number> = {};
     for (const v of data.variants) byType[v.type] = (byType[v.type] ?? 0) + 1;
-    rows.push({
-      label: 'Type breakdown',
-      value: (
-        <span className="flex flex-wrap gap-0.5">
-          {Object.entries(byType).map(([t, n]) => (
-            <span key={t} className="px-1 py-px rounded border border-gray-200 bg-gray-50 text-[9px] font-mono">
-              {t.slice(0, 3)}:{n}
-            </span>
-          ))}
-        </span>
-      ),
-    });
+    const structural = data.variants.filter(v => v.source === 'structural').length;
+    const literature = data.variants.filter(v => v.source === 'morisette').length;
+    const other = data.variants.length - structural - literature;
+    const tally = (entries: Array<[string, number]>) => (
+      <span className="flex flex-wrap gap-[3px]">
+        {entries.map(([k, n]) => (
+          <span key={k} className="hb-tag">{k}<span style={{ color: 'var(--hb-ink-4)', fontWeight: 400 }}>{n}</span></span>
+        ))}
+      </span>
+    );
+    rows.push({ label: 'Type breakdown', value: tally(Object.entries(byType).map(([t, n]) => [t.slice(0, 3), n])) });
     rows.push({
       label: 'Sources',
-      value: (
-        <span className="flex flex-wrap gap-0.5">
-          <span className="px-1 py-px rounded border border-gray-200 bg-gray-50 text-[9px] font-mono">structural:{structural.length}</span>
-          <span className="px-1 py-px rounded border border-amber-200 bg-amber-50 text-[9px] font-mono">literature:{literature.length}</span>
-          {otherSources.length > 0 && (
-            <span className="px-1 py-px rounded border border-gray-200 bg-gray-50 text-[9px] font-mono">other:{otherSources.length}</span>
-          )}
-        </span>
-      ),
+      value: tally([['structural', structural], ['literature', literature], ...(other > 0 ? [['other', other] as [string, number]] : [])]),
     });
-    footerCount = { n: data.variants.length, unit: 'variant' };
+    foot = counted(data.variants.length, 'variant');
   } else if (desc.kind === 'ligand') {
     const site = data.ligandSites.find(s => s.id === desc.id);
-    title = site ? `${site.ligandId}${site.ligandName && site.ligandName !== site.ligandId ? ' — ' + site.ligandName : ''}` : 'Ligand';
-    accent = <span className="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-300 border border-white/50" />;
+    const named = site?.ligandName && site.ligandName !== site.ligandId;
+    title = site ? `${site.ligandId}${named ? ` — ${site.ligandName}` : ''}` : 'Ligand';
     if (site) {
-      rows.push({ label: 'Ligand ID', value: <span className="font-mono">{site.ligandId}</span> });
-      if (site.ligandName && site.ligandName !== site.ligandId) {
-        rows.push({ label: 'Name', value: <span>{site.ligandName}</span> });
-      }
+      accent = <span className="hb-sw" style={{ backgroundColor: resolveLigandColor(ligandOverrides, site.ligandId) }} />;
+      rows.push({ label: 'Ligand ID', value: <span className="hb-val">{site.ligandId}</span> });
+      if (named) rows.push({ label: 'Name', value: <span>{site.ligandName}</span> });
       rows.push({
         label: 'Ligand chain',
-        value: <span className="font-mono">{site.ligandChain}{site.ligandAuthSeqId != null ? `/${site.ligandAuthSeqId}` : ''}</span>,
+        value: <span className="hb-val">{site.ligandChain}{site.ligandAuthSeqId != null ? `/${site.ligandAuthSeqId}` : ''}</span>,
       });
       if (site.drugbankId) {
         rows.push({
@@ -1041,27 +856,28 @@ function ChainAuxInfoPopover({
               href={`https://go.drugbank.com/drugs/${site.drugbankId}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="font-mono text-blue-600 hover:text-blue-800 underline"
+              className="hb-val hover:underline"
+              style={{ color: 'var(--hb-head-accent)' }}
             >
               {site.drugbankId}
             </a>
           ),
         });
       }
-      pushChips('Contact residues', site.authSeqIds);
-      footerCount = { n: site.residueCount, unit: 'contact residue' };
+      if (site.authSeqIds.length > 0) rows.push({ label: 'Contact residues', value: chips(site.authSeqIds) });
+      foot = counted(site.residueCount, 'contact residue');
     }
   } else if (desc.kind === 'ptm') {
     const modType = desc.id ?? '';
-    title = modType ? modType.charAt(0).toUpperCase() + modType.slice(1) : 'Modification';
-    accent = <span className="inline-block w-2.5 h-2.5 rounded-full bg-blue-400 border border-white/50" />;
+    title = modType || 'Modification';
+    if (modType) accent = <span className="hb-sw" style={{ backgroundColor: resolveModificationColor(modificationOverrides, modType) }} />;
 
     const includedSet = new Set(visibility.includedSpeciesTaxIds ?? []);
     const allOfType = data.modifications.filter(m => m.modificationType === modType);
     const inSelection = allOfType.filter(m => m.taxId != null && includedSet.has(m.taxId));
 
-    // Build taxId -> { name, count } map across ALL records of this modType
-    // (not just the selection) so the user sees what's available vs. what's on.
+    // Every species with records of this type, not just the selected ones, so what is available
+    // reads against what is on.
     const taxBuckets = new Map<number, { name: string | null; total: number; selected: number }>();
     for (const m of allOfType) {
       if (m.taxId == null) continue;
@@ -1081,26 +897,25 @@ function ChainAuxInfoPopover({
             return (
               <span
                 key={taxId}
-                className={`inline-flex items-center gap-1 px-1 py-px rounded text-[9px] ${active ? 'border border-blue-200 bg-blue-50 text-gray-700' : 'border border-gray-200 bg-gray-50/50 text-gray-400'}`}
-                title={`tax ${taxId} — ${active ? 'included' : 'not in current selection'}`}
+                className="flex items-center gap-1.5"
+                style={active ? undefined : { color: 'var(--hb-ink-4)' }}
+                title={`tax ${taxId}: ${active ? 'included' : 'not in the current selection'}`}
               >
-                <span className={`w-1 h-1 rounded-full ${active ? 'bg-blue-500' : 'bg-gray-300'}`} />
-                <span className="italic flex-1">{b.name ?? `tax ${taxId}`}</span>
-                <span className="font-mono">{active ? b.selected : b.total}</span>
+                <span className="hb-pip" style={active ? { background: 'var(--hb-accent)' } : undefined} />
+                <i className="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{b.name ?? `tax ${taxId}`}</i>
+                <span className="hb-val" style={{ color: 'inherit' }}>{active ? b.selected : b.total}</span>
               </span>
             );
           })}
-          {orderedTaxa.length === 0 && <span className="text-gray-400 italic">none</span>}
+          {orderedTaxa.length === 0 && <span style={{ color: 'var(--hb-ink-4)' }}>none</span>}
         </span>
       ),
     });
 
-    // Top phenotypes across the current selection — concise read on what these
-    // records are actually annotating.
+    // What the selected records annotate, most frequent first.
     const phenoCounts: Record<string, number> = {};
     for (const m of inSelection) {
-      if (!m.phenotype) continue;
-      phenoCounts[m.phenotype] = (phenoCounts[m.phenotype] ?? 0) + 1;
+      if (m.phenotype) phenoCounts[m.phenotype] = (phenoCounts[m.phenotype] ?? 0) + 1;
     }
     const topPhenotypes = Object.entries(phenoCounts).sort((a, b) => b[1] - a[1]).slice(0, 5);
     if (topPhenotypes.length > 0) {
@@ -1109,9 +924,9 @@ function ChainAuxInfoPopover({
         value: (
           <span className="flex flex-col gap-0.5">
             {topPhenotypes.map(([p, n]) => (
-              <span key={p} className="flex items-center gap-1 text-[9px]">
-                <span className="text-gray-400 font-mono w-5 text-right">×{n}</span>
-                <span className="text-gray-700 truncate" title={p}>{p}</span>
+              <span key={p} className="flex items-baseline gap-1.5">
+                <span className="hb-val w-6 text-right flex-shrink-0" style={{ color: 'var(--hb-ink-4)' }}>{'×'}{n}</span>
+                <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap" title={p}>{p}</span>
               </span>
             ))}
           </span>
@@ -1119,67 +934,18 @@ function ChainAuxInfoPopover({
       });
     }
 
-    footerCount = { n: inSelection.length, unit: 'record' };
+    foot = counted(inSelection.length, 'record');
   }
 
-  // Position popover — same logic as TrackInfoPopover.
-  const POPOVER_WIDTH = 320;
-  const margin = 8;
-  const wouldOverflow = anchorRect.right + margin + POPOVER_WIDTH > window.innerWidth;
-  const left = wouldOverflow
-    ? Math.max(margin, anchorRect.left - POPOVER_WIDTH - margin)
-    : anchorRect.right + margin;
-  const top = Math.min(
-    Math.max(margin, anchorRect.top),
-    window.innerHeight - 400,
-  );
-
-  return createPortal(
-    <div
-      ref={popoverRef}
-      className="fixed z-50 bg-white border border-gray-200 rounded-md shadow-lg text-[10px] text-gray-700"
-      style={{ top, left, width: POPOVER_WIDTH, maxHeight: 'min(400px, calc(100vh - 48px))' }}
-    >
-      <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-gray-100">
-        <div className="flex items-center gap-1.5 min-w-0">
-          {accent}
-          <span className="font-semibold text-gray-800 truncate" title={title}>{title}</span>
-        </div>
-        <button
-          onClick={onClose}
-          className="flex-shrink-0 p-0.5 text-gray-400 hover:text-gray-700"
-          title="Close"
-        >
-          <X size={10} />
-        </button>
-      </div>
-
-      <div className="px-2.5 py-1.5 overflow-y-auto" style={{ maxHeight: 320 }}>
-        <table className="w-full">
-          <tbody>
-            {rows.map((r, i) => (
-              <tr key={i} className="align-top">
-                <td className="text-[9px] uppercase tracking-wider text-gray-400 pr-2 py-0.5 whitespace-nowrap">
-                  {r.label}
-                </td>
-                <td className="py-0.5">{r.value}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="flex items-center justify-between px-2.5 py-1.5 border-t border-gray-100 bg-gray-50/50">
-        <span className="text-[9px] text-gray-500">
-          {footerCount
-            ? <><span className="font-semibold text-gray-700">{footerCount.n}</span> {footerCount.unit}{footerCount.n === 1 ? '' : 's'}</>
-            : ''}
-        </span>
-        <span className="text-[9px] text-gray-300 font-mono truncate" title={`${desc.kind}:${desc.id ?? ''}`}>
-          {desc.kind}{desc.id ? `:${desc.id}` : ''}
-        </span>
-      </div>
-    </div>,
-    document.body,
+  return (
+    <InfoPopover
+      title={title}
+      accent={accent}
+      rows={rows}
+      foot={foot}
+      footId={`${desc.kind}${desc.id ? `:${desc.id}` : ''}`}
+      anchorRect={anchorRect}
+      onClose={onClose}
+    />
   );
 }
