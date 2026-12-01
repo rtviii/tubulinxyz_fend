@@ -5,8 +5,9 @@ import { Provider } from 'react-redux';
 import { makeStore, AppStore } from '@/store/store';
 import './globals.css';
 import { MolstarInstanceManagerProvider } from '@/components/molstar/services/MolstarInstanceManager';
-import { IBM_Plex_Sans, IBM_Plex_Mono } from 'next/font/google';
-import { FloatingNav } from '@/components/ui/FloatingNav';
+import { IBM_Plex_Sans, IBM_Plex_Mono, IBM_Plex_Sans_Condensed } from 'next/font/google';
+import { Rail } from '@/components/harbor/Rail';
+import { THEME_BOOT } from '@/components/harbor/theme';
 
 const ibmPlexSans = IBM_Plex_Sans({
   subsets: ['latin'],
@@ -22,6 +23,14 @@ const ibmPlexMono = IBM_Plex_Mono({
   display: 'swap',
 });
 
+// A card's title (globals.css, --hb-cond).
+const ibmPlexCond = IBM_Plex_Sans_Condensed({
+  subsets: ['latin'],
+  weight: ['600'],
+  variable: '--font-ibm-plex-cond',
+  display: 'swap',
+});
+
 export default function RootLayout({
   children,
 }: {
@@ -34,12 +43,18 @@ export default function RootLayout({
   }
 
   return (
-    <html lang="en" className={`${ibmPlexSans.variable} ${ibmPlexMono.variable}`}>
-      <body className="bg-white font-sans">
+    <html lang="en" className={`${ibmPlexSans.variable} ${ibmPlexMono.variable} ${ibmPlexCond.variable}`} suppressHydrationWarning>
+      <head>
+        {/* The theme, set before first paint. */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
+      </head>
+      {/* The shell: the rail, then the desk. A page fills the desk (h-full) and lays its cards
+          on it, or scrolls inside it. */}
+      <body className="hb-desk flex h-screen overflow-hidden">
         <Provider store={storeRef.current}>
           <MolstarInstanceManagerProvider>
-            {children}
-            <FloatingNav />
+            <Rail />
+            <div className="flex-1 min-w-0 min-h-0 overflow-auto">{children}</div>
           </MolstarInstanceManagerProvider>
         </Provider>
       </body>

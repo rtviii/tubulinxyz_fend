@@ -58,6 +58,19 @@ export class MolstarViewer {
     });
   }
 
+  /** The canvas ground, as 0xRRGGBB. The viewer page sets it from the theme. */
+  setBackground(rgb: number): void {
+    if (!this.ctx?.canvas3d) return;
+    PluginCommands.Canvas3D.SetSettings(this.ctx, {
+      settings: {
+        renderer: {
+          ...this.ctx.canvas3d.props.renderer,
+          backgroundColor: Color(rgb),
+        },
+      },
+    });
+  }
+
   // --- Data Loading ---
 
   async loadFromUrl(url: string, isBinary: boolean, label: string) {
