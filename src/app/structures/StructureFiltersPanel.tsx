@@ -1,16 +1,15 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Input, Select, TreeSelect } from "antd";
-import type { TreeSelectProps } from "antd";
+// The catalogue's filters card: Structures, Classification, Annotations. House controls over the
+// hb-* classes; the filter keys (UiFilters) are what the URL, the query and the assistant share.
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { FacetRow, Popover, Row, SectionHead, Segmented } from "@/components/harbor/controls";
+import { MultiPicker, TreePicker, type PickOption, type TreeNode } from "@/components/harbor/Picker";
+import { IconFilter } from "@/components/harbor/icons";
 import {
-    Collapsible,
-    CollapsibleTrigger,
-    CollapsibleContent,
-} from "@/components/ui/collapsible";
-import { ChevronDown } from "lucide-react";
-import { getHexForFamily, getHexForIsotype } from "@/components/molstar/colors/palette";
+    COMMON_LIGANDS, FamilyPip, formatChemName, formatFamilyLabel, isTubulinFamily, methodLabel,
+} from "@/components/structures/labels";
 
 export type UiFilters = {
     search?: string;
@@ -46,168 +45,101 @@ export type UiFilters = {
 export type StructureFiltersPanelProps = {
     filters: UiFilters;
     facets?: any;
-    sourceTaxTree?: TreeSelectProps["treeData"];
-    hostTaxTree?: TreeSelectProps["treeData"];
+    sourceTaxTree?: TreeNode[];
+    hostTaxTree?: TreeNode[];
     totalCount: number;
+    /** How many filters are on (the applied-filters strip's length). */
+    appliedCount: number;
     searchText: string;
     onSearchTextChange: (v: string) => void;
     updateFilter: <K extends keyof UiFilters>(key: K, value: UiFilters[K]) => void;
     onClear: () => void;
 };
 
-// ── Constants ──
+type Counted = { value: string; count: number };
 
-const TUBULIN_FAMILIES = [
-    "tubulin_alpha", "tubulin_beta", "tubulin_gamma", "tubulin_delta", "tubulin_epsilon",
-] as const;
-
-const FAMILY_SYMBOL: Record<string, string> = {
-    tubulin_alpha: "\u03B1", tubulin_beta: "\u03B2", tubulin_gamma: "\u03B3",
-    tubulin_delta: "\u03B4", tubulin_epsilon: "\u03B5",
+// Which family an isotype belongs to, by its gene-name prefix.
+const ISOTYPE_FAMILY: Record<string, string> = {
+    TUBA: "tubulin_alpha",
+    TUBB: "tubulin_beta",
+    TUBG: "tubulin_gamma",
+    TUBD: "tubulin_delta",
+    TUBE: "tubulin_epsilon",
+};
+const isotypeFamily = (iso: string) => {
+    const prefix = Object.keys(ISOTYPE_FAMILY).find((p) => iso.startsWith(p));
+    return prefix ? ISOTYPE_FAMILY[prefix] : null;
 };
 
-// Ghost hex for alpha/beta filter pills
-const FAMILY_GHOST_HEX: Record<string, string> = {
-    tubulin_alpha: "#D4C4A8",
-    tubulin_beta: "#B8C4D0",
-    tubulin_gamma: "#A07CC0",
-    tubulin_delta: "#5EAB70",
-    tubulin_epsilon: "#D4C060",
-};
+const SHOWN_MAPS = 9;
+const SHOWN_LIGANDS = 6;
 
-function formatFamilyLabel(f: string) {
-    const special: Record<string, string> = {
-        tubulin_alpha: "\u03B1-tubulin", tubulin_beta: "\u03B2-tubulin",
-        tubulin_gamma: "\u03B3-tubulin", tubulin_delta: "\u03B4-tubulin",
-        tubulin_epsilon: "\u03B5-tubulin",
-        map_eb_family: "EB family", map_ckap5_chtog: "CKAP5 / ch-TOG",
-        map_ttll_glutamylase_short: "TTLL glutamylase (short)",
-        map_ttll_glutamylase_long: "TTLL glutamylase (long)",
-        map_ccp_deglutamylase: "CCP deglutamylase",
-    };
-    if (special[f]) return special[f];
-    return f.replace(/^map_/, "").split("_")
-        .map((w) => (w.length <= 3 ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)))
-        .join(" ");
-}
+const toggleInArray = (arr: string[], value: string) =>
+    arr.includes(value) ? arr.filter((x) => x !== value) : [...arr, value];
 
-// ── Shared sub-components ──
-
-const FilterRow = ({ label, children }: { label: string; children: React.ReactNode }) => (
-    <div className="space-y-0.5">
-        <label className="text-[8px] font-semibold uppercase tracking-wider text-gray-400">
-            {label}
-        </label>
-        {children}
-    </div>
-);
-
-/** Pill with faint color hint when inactive, stronger outline + backlight when active */
-function ColorPill({
-    active, color, label, count, onClick,
+/** A number field that keeps what is typed ("2." on the way to "2.5") and reports the number. */
+function NumField({
+    value, onChange, placeholder, width = 48,
 }: {
-    active: boolean; color: string; label: string; count?: number; onClick: () => void;
+    value: number | undefined; onChange: (v: number | undefined) => void; placeholder?: string; width?: number;
 }) {
+    const [text, setText] = useState(value != null ? String(value) : "");
+    useEffect(() => {
+        // Follow a change made elsewhere (Clear, the assistant, the URL), not our own typing.
+        setText((cur) => ((cur.trim() === "" ? undefined : Number(cur)) === value ? cur : value != null ? String(value) : ""));
+    }, [value]);
     return (
-        <button
-            onClick={onClick}
-            className="px-1.5 py-px text-[9px] font-medium rounded-full border transition-all"
-            style={active ? {
-                borderColor: color,
-                backgroundColor: `${color}18`,
-                color: color,
-                boxShadow: `0 0 6px ${color}30`,
-            } : {
-                borderColor: `${color}30`,
-                backgroundColor: 'white',
-                color: '#9ca3af',
+        <input
+            className="hb-field hb-field-num"
+            style={{ width }}
+            inputMode="decimal"
+            placeholder={placeholder}
+            value={text}
+            onChange={(e) => {
+                const t = e.target.value;
+                setText(t);
+                const n = Number(t);
+                onChange(t.trim() === "" || Number.isNaN(n) ? undefined : n);
             }}
-            title={count != null ? `${count} structures` : undefined}
-        >
-            {label}
-            {count != null && (
-                <span className="ml-0.5 text-[7px] opacity-60">{count}</span>
-            )}
-        </button>
+        />
     );
 }
 
-// ── Panel wrapper ──
-const PANEL = "bg-white/95 backdrop-blur-sm shadow-lg rounded-xl border border-slate-200/60";
-
-function PanelHeader({ label, right }: { label: string; right?: React.ReactNode }) {
-    return (
-        <div className="px-3 py-1.5 flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">
-                {label}
-            </span>
-            {right}
-        </div>
-    );
-}
-
-/** Small info popover that matches the panel style */
+/** What the two kinds of annotation are, in a pop-up off the section head. */
 function AnnotationInfo() {
+    const ref = useRef<HTMLButtonElement>(null);
     const [open, setOpen] = useState(false);
-    const btnRef = useRef<HTMLButtonElement>(null);
-    const [pos, setPos] = useState({ top: 0, left: 0 });
-
-    const handleClick = (e: React.MouseEvent) => {
-        e.stopPropagation();
-        if (!open && btnRef.current) {
-            const rect = btnRef.current.getBoundingClientRect();
-            // Position above the button, right-aligned
-            setPos({ top: rect.top - 8, left: rect.right - 256 }); // 256 = w-64
-        }
-        setOpen(o => !o);
-    };
-
     return (
         <>
             <button
-                ref={btnRef}
-                onClick={handleClick}
-                className="text-[9px] text-gray-300 hover:text-gray-400 transition-colors cursor-help"
+                ref={ref}
+                type="button"
+                className="hb-icon-btn"
+                style={{ width: 16, height: 16, font: "500 9px var(--hb-mono)" }}
+                onClick={() => setOpen((o) => !o)}
+                title="What these annotations are"
             >
                 ?
             </button>
-            {open && createPortal(
-                <>
-                    <div className="fixed inset-0 z-[9998]" onClick={() => setOpen(false)} />
-                    <div
-                        className="fixed z-[9999] w-64 p-2.5 rounded-lg border border-slate-200/60 bg-white/95 backdrop-blur-sm shadow-lg text-[10px] text-gray-500 leading-relaxed space-y-1.5"
-                        style={{ top: pos.top, left: Math.max(8, pos.left), transform: 'translateY(-100%)' }}
-                    >
-                        <p>
-                            <span className="font-medium text-gray-700">Structural annotations</span> are
-                            sequence variants detected by aligning each chain against the family
-                            consensus (<a href="/msa/tubulin_alpha" className="text-blue-500 hover:underline">{"\u03B1"}</a>,{" "}
-                            <a href="/msa/tubulin_beta" className="text-blue-500 hover:underline">{"\u03B2"}</a>).
-                            These are real sequence differences observed in resolved PDB structures.
-                        </p>
-                        <p>
-                            <span className="font-medium text-gray-700">Literature annotations</span> are
-                            curated mutations and PTMs from published studies
-                            (<a href="https://doi.org/10.1083/jcb.202311021" target="_blank" rel="noopener noreferrer" className="text-blue-500 hover:underline">Galvin et al., 2024</a>).
-                            These are associated with tubulin families, not individual structures, and
-                            appear in the chain viewer when exploring a monomer.
-                        </p>
-                    </div>
-                </>,
-                document.body
+            {open && (
+                <Popover anchor={ref.current} onClose={() => setOpen(false)} width={288} align="right" className="px-[11px] pt-2 pb-2.5 flex flex-col gap-2">
+                    <SectionHead title="Annotations" />
+                    <p className="m-0 text-[10.5px] leading-[1.45]">
+                        <b className="font-semibold text-hb-ink-1">Structural annotations</b> are sequence variants found by aligning
+                        each chain against its family consensus (<a href="/msa/tubulin_alpha" className="hb-link">{"α"}</a>,{" "}
+                        <a href="/msa/tubulin_beta" className="hb-link">{"β"}</a>). They are real sequence differences seen in
+                        resolved PDB structures, and they are what these filters search.
+                    </p>
+                    <p className="m-0 text-[10.5px] leading-[1.45]">
+                        <b className="font-semibold text-hb-ink-1">Literature annotations</b> are curated mutations and PTMs from
+                        published studies (<a href="https://doi.org/10.1083/jcb.202311021" target="_blank" rel="noopener noreferrer" className="hb-link">Galvin et al., 2024</a>).
+                        They belong to tubulin families, not to single structures, and show in the chain viewer.
+                    </p>
+                </Popover>
             )}
         </>
     );
 }
-
-// ── Variant type inline indicator ──
-const VARIANT_TYPE_STYLE: Record<string, { label: string; color: string }> = {
-    substitution: { label: "substitution", color: "#f97316" },
-    insertion: { label: "insertion", color: "#22c55e" },
-    deletion: { label: "deletion", color: "#ef4444" },
-};
-
-// ── Main Component ──
 
 export function StructureFiltersPanel({
     filters,
@@ -215,92 +147,74 @@ export function StructureFiltersPanel({
     sourceTaxTree,
     hostTaxTree,
     totalCount,
+    appliedCount,
     searchText,
     onSearchTextChange,
     updateFilter,
     onClear,
 }: StructureFiltersPanelProps) {
 
-    const [advancedOpen, setAdvancedOpen] = useState(false);
-
     // ── Derived data ──
 
-    const familyItems = useMemo(
-        () => (facets?.tubulin_families ?? [])
-            .filter((f: any) => (TUBULIN_FAMILIES as readonly string[]).includes(f.value))
-            .map((f: any) => ({ value: f.value, count: f.count as number })),
+    const methodItems: Counted[] = useMemo(() => facets?.exp_methods ?? [], [facets]);
+    const familyItems: Counted[] = useMemo(
+        () => (facets?.tubulin_families ?? []).filter((f: Counted) => isTubulinFamily(f.value)),
+        [facets]
+    );
+    const mapItems: Counted[] = useMemo(
+        () => (facets?.tubulin_families ?? []).filter((f: Counted) => !isTubulinFamily(f.value)),
+        [facets]
+    );
+    const ligandItems: Array<{ chemical_id: string; chemical_name?: string | null; count: number }> = useMemo(
+        () => facets?.top_ligands ?? [],
         [facets]
     );
 
-    // Map isotype prefixes to families for filtering coherence
-    const ISOTYPE_FAMILY: Record<string, string> = {
-        TUBA: "tubulin_alpha",
-        TUBB: "tubulin_beta",
-        TUBG: "tubulin_gamma",
-        TUBD: "tubulin_delta",
-        TUBE: "tubulin_epsilon",
-    };
-
-    const isotopeItems = useMemo(() => {
-        const all = (facets?.isotypes ?? []).map((i: any) => ({ value: i.value, count: i.count as number }));
-        // If specific tubulin families are selected, only show matching isotypes
-        const selectedTubulinFamilies = filters.family.filter(f => (TUBULIN_FAMILIES as readonly string[]).includes(f));
-        if (selectedTubulinFamilies.length === 0) return all;
-        return all.filter(iso => {
-            const prefix = Object.keys(ISOTYPE_FAMILY).find(p => iso.value.startsWith(p));
-            if (!prefix) return true; // unknown prefix, show it
-            return selectedTubulinFamilies.includes(ISOTYPE_FAMILY[prefix]);
+    // With tubulin families chosen, only their isotypes are offered.
+    const isotypeItems: Counted[] = useMemo(() => {
+        const all: Counted[] = facets?.isotypes ?? [];
+        const chosen = filters.family.filter(isTubulinFamily);
+        if (chosen.length === 0) return all;
+        return all.filter((iso) => {
+            const fam = isotypeFamily(iso.value);
+            return fam === null || chosen.includes(fam);
         });
     }, [facets, filters.family]);
 
-    // Combined ligand + MAP options
-    const combinedOptions = useMemo(() => {
-        const mapOpts = (facets?.tubulin_families ?? [])
-            .filter((f: any) => !(TUBULIN_FAMILIES as readonly string[]).includes(f.value))
-            .map((f: any) => ({
-                value: `map:${f.value}`,
-                label: formatFamilyLabel(f.value),
-                count: f.count,
-                kind: "map" as const,
-            }));
-        const ligOpts = (facets?.top_ligands ?? []).map((l: any) => ({
+    // Ligands and MAPs share one searchable picker; a value says which it is ("lig:TA1", "map:map_eb_family").
+    const pickOptions: PickOption[] = useMemo(() => [
+        ...mapItems.map((f) => ({
+            value: `map:${f.value}`,
+            label: formatFamilyLabel(f.value),
+            count: f.count,
+            lead: <FamilyPip family={f.value} />,
+        })),
+        ...ligandItems.map((l) => ({
             value: `lig:${l.chemical_id}`,
-            label: `${l.chemical_id} -- ${(l.chemical_name ?? "").toLowerCase().replace(/\b\w/g, (c: string) => c.toUpperCase())}`,
+            label: l.chemical_name ? `${l.chemical_id}  ${formatChemName(l.chemical_name)}` : l.chemical_id,
+            tag: l.chemical_id,
             count: l.count,
-            kind: "ligand" as const,
-        }));
-        return [...mapOpts, ...ligOpts];
-    }, [facets]);
+        })),
+    ], [mapItems, ligandItems]);
 
-    const combinedValue = useMemo(() => {
-        const mapVals = filters.family.filter(f => f.startsWith("map_")).map(f => `map:${f}`);
-        const ligVals = filters.ligands.map(l => `lig:${l}`);
-        return [...mapVals, ...ligVals];
-    }, [filters.family, filters.ligands]);
+    const pickValue = useMemo(() => [
+        ...filters.family.filter((f) => f.startsWith("map_")).map((f) => `map:${f}`),
+        ...filters.ligands.map((l) => `lig:${l}`),
+    ], [filters.family, filters.ligands]);
 
-    const handleCombinedChange = (values: string[]) => {
-        const maps = values.filter(v => v.startsWith("map:")).map(v => v.slice(4));
-        const ligs = values.filter(v => v.startsWith("lig:")).map(v => v.slice(4));
-        const tubulinFams = filters.family.filter(f => !f.startsWith("map_"));
-        updateFilter("family", [...tubulinFams, ...maps]);
+    const handlePickChange = (values: string[]) => {
+        const maps = values.filter((v) => v.startsWith("map:")).map((v) => v.slice(4));
+        const ligs = values.filter((v) => v.startsWith("lig:")).map((v) => v.slice(4));
+        updateFilter("family", [...filters.family.filter((f) => !f.startsWith("map_")), ...maps]);
         updateFilter("ligands", ligs);
     };
 
-    const METHOD_SHORT: Record<string, string> = {
-        "ELECTRON MICROSCOPY": "cryo-EM",
-        "X-RAY DIFFRACTION": "X-ray",
-        "SOLUTION NMR": "NMR",
-    };
-
-    const expMethodItems = useMemo(
-        () => (facets?.exp_methods ?? []).map((m: any) => ({
-            value: m.value,
-            count: m.count as number,
-        })),
-        [facets]
+    const topLigands = useMemo(
+        () => ligandItems.filter((l) => !COMMON_LIGANDS.has(l.chemical_id)).slice(0, SHOWN_LIGANDS),
+        [ligandItems]
     );
 
-    const variantFamilyOptions = useMemo(
+    const variantFamilyOptions: Array<{ value: string; label: string }> = useMemo(
         () => (facets?.variants_by_family ?? []).map((v: any) => ({
             value: v.family,
             label: `${formatFamilyLabel(v.family)} (${v.structure_count})`,
@@ -314,366 +228,268 @@ export function StructureFiltersPanel({
         return facets?.variant_position_ranges?.find((r: any) => r.family === fam) ?? null;
     }, [facets, filters.variantFamily, filters.family]);
 
-    const toggleInArray = (arr: string[], value: string) =>
-        arr.includes(value) ? arr.filter(x => x !== value) : [...arr, value];
-
-    /** Toggle a tubulin family and clear any isotype selections that no longer match */
+    /** Toggle a tubulin family and drop the isotypes that no longer belong to a chosen family. */
     const handleFamilyToggle = (family: string) => {
-        const newFamilies = toggleInArray(filters.family, family);
-        updateFilter("family", newFamilies);
-
-        // Clear isotype selections that don't belong to any selected family
-        const selectedTubulin = newFamilies.filter(f => (TUBULIN_FAMILIES as readonly string[]).includes(f));
-        if (selectedTubulin.length > 0 && filters.isotype.length > 0) {
-            const validIsotypes = filters.isotype.filter(iso => {
-                const prefix = Object.keys(ISOTYPE_FAMILY).find(p => iso.startsWith(p));
-                if (!prefix) return true;
-                return selectedTubulin.includes(ISOTYPE_FAMILY[prefix]);
+        const next = toggleInArray(filters.family, family);
+        updateFilter("family", next);
+        const chosen = next.filter(isTubulinFamily);
+        if (chosen.length > 0 && filters.isotype.length > 0) {
+            const valid = filters.isotype.filter((iso) => {
+                const fam = isotypeFamily(iso);
+                return fam === null || chosen.includes(fam);
             });
-            if (validIsotypes.length !== filters.isotype.length) {
-                updateFilter("isotype", validIsotypes);
-            }
+            if (valid.length !== filters.isotype.length) updateFilter("isotype", valid);
         }
     };
 
+    const maxOf = (items: Array<{ count: number }>) => items.reduce((m, i) => Math.max(m, i.count), 0);
+    const isotypeGroups = [
+        { mark: "α", items: isotypeItems.filter((i) => i.value.startsWith("TUBA")) },
+        { mark: "β", items: isotypeItems.filter((i) => i.value.startsWith("TUBB")) },
+        { mark: "", items: isotypeItems.filter((i) => !i.value.startsWith("TUBA") && !i.value.startsWith("TUBB")) },
+    ].filter((g) => g.items.length > 0);
+
     return (
-        <div className="space-y-2">
-            {/* ════════════════════════════════════════════════
-                PANEL 1: Structure
-               ════════════════════════════════════════════════ */}
-            <div className={PANEL}>
-                <PanelHeader
-                    label="Structures"
-                    right={
-                        <div className="flex items-center gap-2">
-                            <span className="text-[9px] font-bold text-gray-400 tabular-nums">
-                                {totalCount.toLocaleString()}
-                            </span>
+        <aside className="hb-card">
+            <div className="hb-view-head">
+                <IconFilter size={14} />
+                <span className="hb-view-title">Filters</span>
+                {appliedCount > 0 && <span className="hb-view-meta">{appliedCount} on</span>}
+                <div className="flex-1" />
+                <button type="button" className="hb-btn hb-btn-sm" onClick={onClear}>Clear</button>
+            </div>
+            <div className="hb-scroll" style={{ padding: "10px 12px 14px" }}>
+
+                {/* ── Structures ── */}
+                <div className="hb-sec">
+                    <SectionHead title="Structures" meta={totalCount.toLocaleString()} />
+                    <Row label="Search">
+                        <input
+                            className="hb-field flex-1"
+                            placeholder="PDB ID, title, keywords"
+                            value={searchText}
+                            onChange={(e) => onSearchTextChange(e.target.value)}
+                        />
+                    </Row>
+                    <Row label="Year">
+                        <NumField value={filters.yearMin} onChange={(v) => updateFilter("yearMin", v)} placeholder="from" />
+                        <span className="hb-dash">{"–"}</span>
+                        <NumField value={filters.yearMax} onChange={(v) => updateFilter("yearMax", v)} placeholder="to" />
+                    </Row>
+                    <Row label="Resolution">
+                        <NumField value={filters.resMin} onChange={(v) => updateFilter("resMin", v)} placeholder="min" />
+                        <span className="hb-dash">{"–"}</span>
+                        <NumField value={filters.resMax} onChange={(v) => updateFilter("resMax", v)} placeholder="max" />
+                        <span className="hb-unit">{"Å"}</span>
+                    </Row>
+                    {methodItems.length > 0 && (
+                        <Row label="Method" top>
+                            <div className="flex-1 min-w-0">
+                                {methodItems.map((m) => (
+                                    <FacetRow
+                                        key={m.value}
+                                        on={filters.expMethod.includes(m.value)}
+                                        onClick={() => updateFilter("expMethod", toggleInArray(filters.expMethod, m.value))}
+                                        name={methodLabel(m.value)}
+                                        count={m.count}
+                                        max={maxOf(methodItems)}
+                                        title={m.value}
+                                    />
+                                ))}
+                            </div>
+                        </Row>
+                    )}
+                    <Row label="Source" top>
+                        <TreePicker
+                            className="flex-1"
+                            tree={sourceTaxTree}
+                            value={filters.sourceTaxa}
+                            onChange={(v) => updateFilter("sourceTaxa", v)}
+                            placeholder="All species"
+                        />
+                    </Row>
+                    <Row label="Host" top>
+                        <TreePicker
+                            className="flex-1"
+                            tree={hostTaxTree}
+                            value={filters.hostTaxa}
+                            onChange={(v) => updateFilter("hostTaxa", v)}
+                            placeholder="All hosts"
+                        />
+                    </Row>
+                </div>
+
+                {/* ── Classification ── */}
+                <div className="hb-sec">
+                    <SectionHead title="Classification" />
+                    {familyItems.length > 0 && (
+                        <Row label="Family" top>
+                            <div className="flex-1 min-w-0">
+                                {familyItems.map((f) => (
+                                    <FacetRow
+                                        key={f.value}
+                                        on={filters.family.includes(f.value)}
+                                        onClick={() => handleFamilyToggle(f.value)}
+                                        name={<><FamilyPip family={f.value} />{formatFamilyLabel(f.value)}</>}
+                                        count={f.count}
+                                        max={maxOf(familyItems)}
+                                    />
+                                ))}
+                            </div>
+                        </Row>
+                    )}
+                    <Row label="MAPs" top>
+                        <div className="hb-wrap flex-1 pt-[2px]">
+                            {/* Structures with at least one MAP of any family; picking a family below asks for that one. */}
                             <button
-                                onClick={onClear}
-                                className="text-[8px] text-gray-300 hover:text-gray-500 uppercase tracking-wider font-medium transition-colors"
+                                type="button"
+                                className="hb-tag hb-tag-pick"
+                                data-on={filters.hasAnyMap ? "" : undefined}
+                                onClick={() => updateFilter("hasAnyMap", filters.hasAnyMap ? undefined : true)}
+                                title="Structures containing any microtubule-associated protein"
                             >
-                                reset
+                                any MAP
                             </button>
-                        </div>
-                    }
-                />
-                <div className="px-3 pb-2.5 space-y-1.5">
-                    <Input
-                        placeholder="PDB ID, title, keywords..."
-                        className="rounded-lg border-gray-200 text-[10px]"
-                        value={searchText}
-                        onChange={(e) => onSearchTextChange(e.target.value)}
-                        allowClear
-                        size="small"
-                    />
-
-                    <div className="grid grid-cols-2 gap-1.5">
-                        <FilterRow label="Year">
-                            <div className="flex gap-0.5">
-                                <Input placeholder="From" className="rounded border-gray-200 h-5 text-[9px]"
-                                    value={filters.yearMin ?? ""}
-                                    onChange={(e) => updateFilter("yearMin", e.target.value ? Number(e.target.value) : undefined)} />
-                                <Input placeholder="To" className="rounded border-gray-200 h-5 text-[9px]"
-                                    value={filters.yearMax ?? ""}
-                                    onChange={(e) => updateFilter("yearMax", e.target.value ? Number(e.target.value) : undefined)} />
-                            </div>
-                        </FilterRow>
-                        <FilterRow label="Resolution">
-                            <div className="flex gap-0.5">
-                                <Input placeholder="Min" className="rounded border-gray-200 h-5 text-[9px]"
-                                    value={filters.resMin ?? ""}
-                                    onChange={(e) => updateFilter("resMin", e.target.value ? Number(e.target.value) : undefined)} />
-                                <Input placeholder="Max" className="rounded border-gray-200 h-5 text-[9px]"
-                                    value={filters.resMax ?? ""}
-                                    onChange={(e) => updateFilter("resMax", e.target.value ? Number(e.target.value) : undefined)} />
-                            </div>
-                        </FilterRow>
-                    </div>
-
-                    <FilterRow label="Method">
-                        <div className="flex flex-wrap gap-0.5">
-                            {expMethodItems.map(item => (
-                                <ColorPill
-                                    key={item.value}
-                                    active={filters.expMethod.includes(item.value)}
-                                    color="#64748b"
-                                    label={METHOD_SHORT[item.value] ?? item.value}
-                                    count={item.count}
-                                    onClick={() => updateFilter("expMethod", toggleInArray(filters.expMethod, item.value))}
-                                />
+                            {mapItems.slice(0, SHOWN_MAPS).map((f) => (
+                                <button
+                                    key={f.value}
+                                    type="button"
+                                    className="hb-tag hb-tag-pick"
+                                    data-on={filters.family.includes(f.value) ? "" : undefined}
+                                    onClick={() => updateFilter("family", toggleInArray(filters.family, f.value))}
+                                >
+                                    {formatFamilyLabel(f.value)} <span className="n">{f.count}</span>
+                                </button>
                             ))}
                         </div>
-                    </FilterRow>
-
-                    <FilterRow label="Source Organism">
-                        <TreeSelect
-                            style={{ width: "100%" }}
-                            value={filters.sourceTaxa}
-                            styles={{ popup: { root: { maxHeight: 400, overflow: "auto" } } }}
-                            placeholder="All species"
-                            multiple allowClear treeCheckable
-                            showCheckedStrategy={TreeSelect.SHOW_PARENT}
-                            treeData={sourceTaxTree ?? []}
-                            onChange={(v) => updateFilter("sourceTaxa", v)}
-                            size="small" showSearch treeNodeFilterProp="title"
-                        />
-                    </FilterRow>
-
-                    <FilterRow label="Host Organism">
-                        <TreeSelect
-                            style={{ width: "100%" }}
-                            value={filters.hostTaxa}
-                            styles={{ popup: { root: { maxHeight: 400, overflow: "auto" } } }}
-                            placeholder="All hosts"
-                            multiple allowClear treeCheckable
-                            showCheckedStrategy={TreeSelect.SHOW_PARENT}
-                            treeData={hostTaxTree ?? []}
-                            onChange={(v) => updateFilter("hostTaxa", v)}
-                            size="small" showSearch treeNodeFilterProp="title"
-                        />
-                    </FilterRow>
-                </div>
-            </div>
-
-            {/* ════════════════════════════════════════════════
-                PANEL 2: Classification
-               ════════════════════════════════════════════════ */}
-            <div className={PANEL}>
-                <PanelHeader label="Classification" />
-                <div className="px-3 pb-2.5 space-y-2">
-                    <FilterRow label="Family">
-                        <div className="flex flex-wrap gap-0.5">
-                            {familyItems.map(item => {
-                                const vivid = getHexForFamily(item.value);
-                                const ghost = FAMILY_GHOST_HEX[item.value] ?? vivid;
-                                const active = filters.family.includes(item.value);
-                                return (
-                                    <button
-                                        key={item.value}
-                                        onClick={() => handleFamilyToggle(item.value)}
-                                        className="px-1.5 py-px text-[9px] font-medium rounded-full border transition-all"
-                                        style={active ? {
-                                            borderColor: ghost,
-                                            backgroundColor: `${ghost}18`,
-                                            color: ghost,
-                                            boxShadow: `0 0 6px ${ghost}30`,
-                                        } : {
-                                            borderColor: `${vivid}35`,
-                                            backgroundColor: 'white',
-                                            color: '#9ca3af',
-                                        }}
-                                        title={`${item.count} structures`}
-                                    >
-                                        {FAMILY_SYMBOL[item.value] ?? item.value}
-                                        <span className="ml-0.5 text-[7px] opacity-60">{item.count}</span>
-                                    </button>
-                                );
-                            })}
-                            {/* "Any MAP" — structures containing at least one microtubule-associated
-                                protein (any map_* family). Distinct from picking a specific MAP in
-                                the Ligands / MAPs selector below. */}
-                            <ColorPill
-                                active={!!filters.hasAnyMap}
-                                color="#7c3aed"
-                                label="any MAP"
-                                onClick={() => updateFilter("hasAnyMap", filters.hasAnyMap ? undefined : true)}
-                            />
-                        </div>
-                    </FilterRow>
-
-                    {isotopeItems.length > 0 && (() => {
-                        type IsoItem = { value: string; count: number };
-                        const alphaIso = isotopeItems.filter((i: IsoItem) => i.value.startsWith("TUBA"));
-                        const betaIso = isotopeItems.filter((i: IsoItem) => i.value.startsWith("TUBB"));
-                        const otherIso = isotopeItems.filter((i: IsoItem) => !i.value.startsWith("TUBA") && !i.value.startsWith("TUBB"));
-                        const renderPills = (items: IsoItem[]) => items.map((item: IsoItem) => (
-                            <ColorPill
-                                key={item.value}
-                                active={filters.isotype.includes(item.value)}
-                                color={getHexForIsotype(item.value)}
-                                label={item.value}
-                                count={item.count}
-                                onClick={() => updateFilter("isotype", toggleInArray(filters.isotype, item.value))}
-                            />
-                        ));
-                        return (
-                            <FilterRow label="Isotype">
-                                <div className="space-y-1">
-                                    {alphaIso.length > 0 && (
-                                        <div className="flex items-center gap-1">
-                                            <span className="text-[7px] text-gray-300 font-medium w-3 flex-shrink-0">{"\u03B1"}</span>
-                                            <div className="flex flex-wrap gap-0.5">{renderPills(alphaIso)}</div>
-                                        </div>
-                                    )}
-                                    {betaIso.length > 0 && (
-                                        <div className="flex items-center gap-1">
-                                            <span className="text-[7px] text-gray-300 font-medium w-3 flex-shrink-0">{"\u03B2"}</span>
-                                            <div className="flex flex-wrap gap-0.5">{renderPills(betaIso)}</div>
-                                        </div>
-                                    )}
-                                    {otherIso.length > 0 && (
-                                        <div className="flex flex-wrap gap-0.5">{renderPills(otherIso)}</div>
-                                    )}
-                                </div>
-                            </FilterRow>
-                        );
-                    })()}
-
-                    <FilterRow label="Ligands / MAPs">
-                        <Select
-                            mode="multiple"
-                            style={{ width: "100%" }}
-                            placeholder="Search ligands or MAPs..."
-                            value={combinedValue}
-                            onChange={handleCombinedChange}
-                            allowClear
-                            size="small"
-                            showSearch
-                            filterOption={(input, option) =>
-                                String(option?.label ?? "").toLowerCase().includes(input.toLowerCase())
-                            }
-                            optionRender={(option) => {
-                                const data = option.data as any;
-                                const isMap = String(data.value).startsWith("map:");
-                                return (
-                                    <div className="flex items-center gap-1.5 text-[10px]">
-                                        {isMap ? (
-                                            <img src="/landing/ligand_icon.svg" alt="" className="w-3 h-3 opacity-40 grayscale" />
-                                        ) : (
-                                            <img src="/landing/ligand_icon.svg" alt="" className="w-3 h-3 opacity-60" />
-                                        )}
-                                        <span className={`truncate ${isMap ? "text-violet-600" : ""}`}>{data.label}</span>
-                                        {data.count != null && (
-                                            <span className="ml-auto text-gray-300 flex-shrink-0">{data.count}</span>
-                                        )}
-                                    </div>
-                                );
-                            }}
-                            tagRender={(props) => {
-                                const { label, value, closable, onClose } = props;
-                                const isMap = String(value).startsWith("map:");
-                                return (
-                                    <span
-                                        className={`inline-flex items-center gap-0.5 px-1.5 py-px text-[8px] font-medium rounded-full mr-0.5 my-px border
-                                            ${isMap
-                                                ? "bg-violet-50 border-violet-200 text-violet-600"
-                                                : "bg-emerald-50 border-emerald-200 text-emerald-600"
-                                            }`}
-                                    >
-                                        {label}
-                                        {closable && (
-                                            <button onClick={onClose} className="ml-0.5 hover:opacity-70">&times;</button>
-                                        )}
-                                    </span>
-                                );
-                            }}
-                            options={combinedOptions.map(o => ({
-                                value: o.value,
-                                label: o.label,
-                                count: o.count,
-                            }))}
-                        />
-                    </FilterRow>
-                </div>
-            </div>
-
-            {/* ════════════════════════════════════════════════
-                PANEL 3: Annotations
-               ════════════════════════════════════════════════ */}
-            <div className={PANEL}>
-                <PanelHeader
-                    label="Annotations"
-                    right={<AnnotationInfo />}
-                />
-                <div className="px-3 pb-2.5 space-y-1.5">
-                    {/* Variant type -- inline small text toggles */}
-                    <div className="flex items-center gap-1">
-                        <span className="text-[8px] text-gray-300 uppercase tracking-wider font-medium w-8 flex-shrink-0">Type</span>
-                        <div className="flex gap-px flex-1">
-                            {Object.entries(VARIANT_TYPE_STYLE).map(([value, { label, color }]) => {
-                                const active = filters.variantType === value;
-                                return (
-                                    <button
-                                        key={value}
-                                        onClick={() => updateFilter("variantType", active ? undefined : value)}
-                                        className="flex-1 py-px text-[8px] font-medium rounded transition-colors border"
-                                        style={active ? {
-                                            borderColor: color,
-                                            backgroundColor: `${color}15`,
-                                            color: color,
-                                        } : {
-                                            borderColor: '#f3f4f6',
-                                            backgroundColor: 'white',
-                                            color: '#d1d5db',
-                                        }}
-                                    >
-                                        {label}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </div>
-
-                    {/* Family scope (only when ambiguous) */}
-                    {filters.family.length !== 1 && (
-                        <div className="flex items-center gap-1">
-                            <span className="text-[8px] text-gray-300 uppercase tracking-wider font-medium w-8 flex-shrink-0">Fam</span>
-                            <Select
-                                style={{ width: "100%" }}
-                                placeholder="Any family"
-                                value={filters.variantFamily}
-                                options={variantFamilyOptions}
-                                onChange={(v) => updateFilter("variantFamily", v || undefined)}
-                                allowClear size="small"
-                            />
-                        </div>
-                    )}
-
-                    {/* Collapsible: position range (always) + residue change (only for substitutions) */}
-                    <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
-                        <CollapsibleTrigger className="w-full flex items-center gap-1 py-0.5 text-[8px] text-gray-300 hover:text-gray-400 uppercase tracking-wider font-medium transition-colors">
-                            <ChevronDown className={`h-2 w-2 transition-transform ${advancedOpen ? "" : "-rotate-90"}`} />
-                            Position{filters.variantType === "substitution" ? " / Residue" : ""}
-                        </CollapsibleTrigger>
-                        <CollapsibleContent>
-                            <div className="space-y-1 pt-0.5">
-                                <div className="flex items-center gap-1">
-                                    <span className="text-[8px] text-gray-300 uppercase tracking-wider font-medium w-8 flex-shrink-0">Pos</span>
-                                    <div className="flex gap-0.5 items-center flex-1">
-                                        <Input placeholder={positionRange ? `${positionRange.min_position}` : "Min"}
-                                            className="rounded border-gray-200 h-5 text-[9px]"
-                                            value={filters.variantPosMin ?? ""}
-                                            onChange={(e) => updateFilter("variantPosMin", e.target.value ? Number(e.target.value) : undefined)} />
-                                        <span className="text-gray-300 text-[8px]">--</span>
-                                        <Input placeholder={positionRange ? `${positionRange.max_position}` : "Max"}
-                                            className="rounded border-gray-200 h-5 text-[9px]"
-                                            value={filters.variantPosMax ?? ""}
-                                            onChange={(e) => updateFilter("variantPosMax", e.target.value ? Number(e.target.value) : undefined)} />
-                                    </div>
-                                </div>
-                                {/* Residue change -- only meaningful for substitutions */}
-                                {filters.variantType === "substitution" && (
-                                    <div className="flex items-center gap-1">
-                                        <span className="text-[8px] text-gray-300 uppercase tracking-wider font-medium w-8 flex-shrink-0">Res</span>
-                                        <div className="flex gap-0.5 items-center flex-1">
-                                            <Input placeholder="Wild-type" maxLength={1}
-                                                className="text-center font-mono h-5 text-[9px] uppercase rounded border-gray-200"
-                                                value={filters.variantWildType ?? ""}
-                                                onChange={(e) => updateFilter("variantWildType", e.target.value ? e.target.value.toUpperCase() : undefined)} />
-                                            <span className="text-gray-300 text-[8px]">-&gt;</span>
-                                            <Input placeholder="Observed" maxLength={1}
-                                                className="text-center font-mono h-5 text-[9px] uppercase rounded border-gray-200"
-                                                value={filters.variantObserved ?? ""}
-                                                onChange={(e) => updateFilter("variantObserved", e.target.value ? e.target.value.toUpperCase() : undefined)} />
+                    </Row>
+                    {isotypeGroups.length > 0 && (
+                        <Row label="Isotype" top>
+                            <div className="flex-1 min-w-0 flex flex-col gap-[3px] pt-[2px]">
+                                {isotypeGroups.map((g) => (
+                                    <div key={g.mark || "other"} className="flex items-start gap-1">
+                                        {g.mark && <span className="hb-unit w-[7px] flex-shrink-0 leading-[16px]">{g.mark}</span>}
+                                        <div className="hb-wrap">
+                                            {g.items.map((i) => (
+                                                <button
+                                                    key={i.value}
+                                                    type="button"
+                                                    className="hb-tag hb-tag-pick"
+                                                    data-on={filters.isotype.includes(i.value) ? "" : undefined}
+                                                    onClick={() => updateFilter("isotype", toggleInArray(filters.isotype, i.value))}
+                                                >
+                                                    {i.value} <span className="n">{i.count}</span>
+                                                </button>
+                                            ))}
                                         </div>
                                     </div>
-                                )}
+                                ))}
                             </div>
-                        </CollapsibleContent>
-                    </Collapsible>
+                        </Row>
+                    )}
+                    <Row label="Ligand" top>
+                        <div className="flex-1 min-w-0 flex flex-col gap-[3px]">
+                            <MultiPicker
+                                options={pickOptions}
+                                value={pickValue}
+                                onChange={handlePickChange}
+                                placeholder="Search ligands or MAPs"
+                                searchPlaceholder="Ligand ID, name or MAP"
+                            />
+                            <div>
+                                {topLigands.map((l) => (
+                                    <FacetRow
+                                        key={l.chemical_id}
+                                        on={filters.ligands.includes(l.chemical_id)}
+                                        onClick={() => updateFilter("ligands", toggleInArray(filters.ligands, l.chemical_id))}
+                                        name={<span style={{ font: "500 10px var(--hb-mono)" }}>{l.chemical_id}</span>}
+                                        sub={(l.chemical_name ?? "").toLowerCase()}
+                                        count={l.count}
+                                        max={maxOf(topLigands)}
+                                        title={l.chemical_name ? formatChemName(l.chemical_name) : undefined}
+                                    />
+                                ))}
+                            </div>
+                        </div>
+                    </Row>
                 </div>
+
+                {/* ── Annotations ── */}
+                <div className="hb-sec">
+                    <SectionHead title="Annotations" meta="variants">
+                        <AnnotationInfo />
+                    </SectionHead>
+                    <Row label="Variants">
+                        <Segmented
+                            options={[{ value: "any", label: "any" }, { value: "with", label: "with" }, { value: "without", label: "without" }]}
+                            value={filters.hasVariants === undefined ? "any" : filters.hasVariants ? "with" : "without"}
+                            onChange={(v) => updateFilter("hasVariants", v === "any" ? undefined : v === "with")}
+                        />
+                    </Row>
+                    {/* Which family's variants: asked only when the Family filter does not already say. */}
+                    {filters.family.length !== 1 && (
+                        <Row label="In family">
+                            <select
+                                className="hb-field flex-1"
+                                value={filters.variantFamily ?? ""}
+                                onChange={(e) => updateFilter("variantFamily", e.target.value || undefined)}
+                            >
+                                <option value="">Any family</option>
+                                {variantFamilyOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                            </select>
+                        </Row>
+                    )}
+                    <Row label="Type">
+                        <Segmented
+                            options={[
+                                { value: "any", label: "any" },
+                                { value: "substitution", label: "sub", title: "Substitution" },
+                                { value: "insertion", label: "ins", title: "Insertion" },
+                                { value: "deletion", label: "del", title: "Deletion" },
+                            ]}
+                            value={filters.variantType ?? "any"}
+                            onChange={(v) => updateFilter("variantType", v === "any" ? undefined : v)}
+                        />
+                    </Row>
+                    <Row label="Position">
+                        <NumField
+                            value={filters.variantPosMin}
+                            onChange={(v) => updateFilter("variantPosMin", v)}
+                            placeholder={positionRange ? String(positionRange.min_position) : "min"}
+                        />
+                        <span className="hb-dash">{"–"}</span>
+                        <NumField
+                            value={filters.variantPosMax}
+                            onChange={(v) => updateFilter("variantPosMax", v)}
+                            placeholder={positionRange ? String(positionRange.max_position) : "max"}
+                        />
+                    </Row>
+                    {/* A residue change only means something for a substitution. */}
+                    {filters.variantType === "substitution" && (
+                        <Row label="Residue">
+                            <input
+                                className="hb-field hb-field-num text-center uppercase"
+                                style={{ width: 28 }}
+                                placeholder="wt"
+                                maxLength={1}
+                                value={filters.variantWildType ?? ""}
+                                onChange={(e) => updateFilter("variantWildType", e.target.value ? e.target.value.toUpperCase() : undefined)}
+                            />
+                            <span className="hb-dash">{"→"}</span>
+                            <input
+                                className="hb-field hb-field-num text-center uppercase"
+                                style={{ width: 28 }}
+                                placeholder="obs"
+                                maxLength={1}
+                                value={filters.variantObserved ?? ""}
+                                onChange={(e) => updateFilter("variantObserved", e.target.value ? e.target.value.toUpperCase() : undefined)}
+                            />
+                            <span className="hb-unit">one-letter</span>
+                        </Row>
+                    )}
+                </div>
+
             </div>
-        </div>
+        </aside>
     );
 }

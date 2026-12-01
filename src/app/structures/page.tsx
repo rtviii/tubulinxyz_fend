@@ -2,15 +2,9 @@
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Eye, Mail } from "lucide-react";
-import {
-  AppPill,
-  PillDivider,
-  PillSection,
-  PillAnchor,
-  PillChatInput,
-} from "@/components/ui/AppPill";
-import { GlobalNav } from "@/components/ui/GlobalNav";
+import { Glyph, Segmented } from "@/components/harbor/controls";
+import { IconGrid } from "@/components/harbor/icons";
+import { PromptLine } from "@/components/harbor/PromptLine";
 import {
   useGetStructureFacetsQuery,
   useGetTaxonomyTreeQuery,
@@ -22,6 +16,8 @@ import {
 import { StructureFiltersPanel, type UiFilters } from "./StructureFiltersPanel";
 import { API_BASE_URL } from "@/config";
 import { StructureCard, type LigandLookup } from "@/components/structures/StructureCard";
+import { StructureTable } from "@/components/structures/StructureTable";
+import { appliedFilters, type AppliedFilter } from "@/components/structures/appliedFilters";
 import {
   AssistantTargetProvider,
   type AssistantTargetValue,
@@ -73,7 +69,7 @@ const DEFAULT_LIMIT = 100;
 
 export default function StructureCataloguePage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-gray-50/50" />}>
+    <Suspense fallback={<div className="h-full" />}>
       <StructureCataloguePageInner />
     </Suspense>
   );
@@ -262,126 +258,107 @@ function StructureCataloguePageInner() {
     },
   }), [filters]);
 
+  // ── What is on, as a strip of removable tags ──
+  const applied = useMemo(
+    () => appliedFilters(filters, { source: sourceTaxTree, host: hostTaxTree }),
+    [filters, sourceTaxTree, hostTaxTree]
+  );
+  const removeApplied = (item: AppliedFilter) => {
+    // The search box is debounced into the filters, so it is cleared at its source too.
+    if (item.key === "search") setSearchText("");
+    setFilters((prev) => ({ ...prev, ...item.clear(prev) }));
+  };
+
+  const [view, setView] = useState<"wall" | "table">("wall");
+  const remaining = Math.max(0, totalCount - items.length);
+
   return (
     <AssistantTargetProvider value={assistantValue}>
-    <div className="min-h-screen bg-gray-50/50">
-      <div className="container mx-auto px-4 py-6 max-w-[1600px]">
-        {/* Header */}
-        <div className="flex justify-between items-end mb-5 gap-4">
-          <div className="flex-shrink-0">
-            <h1 className="text-xl font-bold text-gray-900 tracking-tight">
-              Tubulin Structures
-            </h1>
-            <p className="text-xs text-gray-500 mt-0.5">
-              Browse tubulin-related PDB structures
-            </p>
+      <div className="h-full grid grid-rows-[minmax(0,1fr)] gap-2 p-2" style={{ gridTemplateColumns: "272px minmax(0, 1fr)" }}>
+        <StructureFiltersPanel
+          filters={filters}
+          facets={facets}
+          sourceTaxTree={sourceTaxTree}
+          hostTaxTree={hostTaxTree}
+          totalCount={totalCount}
+          appliedCount={applied.length}
+          searchText={searchText}
+          onSearchTextChange={setSearchText}
+          updateFilter={updateFilter}
+          onClear={clearAll}
+        />
+
+        <main className="hb-card">
+          <div className="hb-view-head">
+            <IconGrid size={14} />
+            <span className="hb-view-title">Structures</span>
+            <span className="hb-view-meta">
+              <span className="font-medium text-hb-ink-1">{items.length.toLocaleString()}</span> / {totalCount.toLocaleString()}
+            </span>
+            {isFetching && <span className="hb-label ml-2">updating</span>}
+            <div className="flex-1" />
+            <Segmented<"wall" | "table">
+              options={[{ value: "wall", label: "Wall" }, { value: "table", label: "Table" }]}
+              value={view}
+              onChange={setView}
+            />
           </div>
 
-          {/* Unified pill: nav | AI search placeholder | counter + feedback */}
-          {/* `relative z-50` lifts the AppPill stacking context above the
-              catalogue grid so the chat-input confirm panel isn't covered. */}
-          <div className="relative z-50 flex-1 min-w-0 max-w-[720px]">
-            <AppPill>
-              <GlobalNav />
+          <PromptLine placeholder="ask about structures, ligands, mutations...   e.g. taxol-bound human structures under 3 A" />
 
-              <PillDivider />
-
-              <PillSection stretch className="px-1">
-                <PillChatInput
-                  placeholder="Ask about structures, ligands, mutations..."
-                  widthClass="flex-1 min-w-0"
-                />
-              </PillSection>
-
-              <PillDivider />
-
-              <div className="flex items-center gap-1.5 px-2 py-1">
-                {isFetching && (
-                  <span className="text-[9px] text-slate-400 uppercase tracking-wide">Updating</span>
-                )}
-                <span className="text-[11px] font-mono text-slate-500">
-                  {items.length}
-                  <span className="text-slate-300 mx-0.5">/</span>
-                  {totalCount.toLocaleString()}
-                </span>
-              </div>
-
-              <PillAnchor
-                href="mailto:feedback@tube.xyz?subject=tube.xyz%20feedback"
-                icon={Mail}
-                title="Send feedback"
-              />
-            </AppPill>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Sidebar */}
-          <div className="lg:col-span-3">
-            <div className="sticky top-4 max-h-[calc(100vh-2rem)] overflow-y-auto" style={{ scrollbarWidth: 'thin', scrollbarColor: '#e5e7eb transparent' }}>
-              <StructureFiltersPanel
-                filters={filters}
-                facets={facets}
-                sourceTaxTree={sourceTaxTree}
-                hostTaxTree={hostTaxTree}
-                totalCount={totalCount}
-                searchText={searchText}
-                onSearchTextChange={setSearchText}
-                updateFilter={updateFilter}
-                onClear={clearAll}
-              />
-            </div>
-          </div>
-
-          {/* Main content */}
-          <div className="lg:col-span-9">
-            {isError ? (
-              <div className="flex flex-col items-center justify-center h-64 text-red-600 bg-red-50 rounded-lg border border-red-200">
-                <p className="font-medium">Error loading structures</p>
-                <button
-                  onClick={() => refetch()}
-                  className="mt-3 px-4 py-1.5 bg-white border border-red-300 rounded text-sm font-medium hover:bg-red-50 transition-colors"
-                >
-                  Try Again
-                </button>
-              </div>
+          <div className="hb-applied">
+            {applied.length === 0 ? (
+              <span className="hb-label" style={{ color: "var(--hb-ink-4)" }}>no filters applied</span>
             ) : (
-              <>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                  {isLoading ? (
-                    Array.from({ length: 8 }).map((_, i) => (
-                      <div key={i} className="w-full h-80 bg-gray-100 animate-pulse rounded-lg" />
-                    ))
-                  ) : items.length > 0 ? (
-                    items.map((structure) => (
-                      <StructureCard key={structure.rcsb_id} structure={structure} ligandLookup={ligandLookup} />
-                    ))
-                  ) : (
-                    <div className="col-span-full flex flex-col items-center justify-center text-center text-gray-500 h-80 bg-white rounded-lg border-2 border-dashed border-gray-200">
-                      <Eye className="h-12 w-12 mb-3 text-gray-300" />
-                      <h3 className="text-lg font-medium text-gray-600">No Structures Found</h3>
-                      <p className="text-sm text-gray-400 mt-1">Try adjusting your filters</p>
-                    </div>
-                  )}
-                </div>
-
-                {!isLoading && hasMore && nextCursor && (
-                  <div className="mt-8 flex justify-center">
-                    <button
-                      onClick={() => setCursor(nextCursor)}
-                      disabled={isFetching}
-                      className="px-6 py-2 bg-white text-gray-700 border border-gray-300 font-medium rounded-lg hover:bg-gray-50 hover:border-gray-400 transition-colors disabled:opacity-50 text-sm"
-                    >
-                      {isFetching ? "Loading..." : "Load More"}
-                    </button>
-                  </div>
-                )}
-              </>
+              applied.map((item) => (
+                <span key={item.key} className="hb-tag">
+                  {item.label} <b>{item.value}</b>
+                  <button type="button" className="x" onClick={() => removeApplied(item)} aria-label={`Remove ${item.label} ${item.value}`}>
+                    {"\u00D7"}
+                  </button>
+                </span>
+              ))
             )}
           </div>
-        </div>
+
+          <div className="hb-scroll">
+            {isError ? (
+              <div className="hb-empty">
+                <Glyph name="dimer" size={40} ink="var(--hb-ink-4)" />
+                <span className="hb-note" style={{ color: "var(--hb-bad-ink)" }}>could not load the structures</span>
+                <button type="button" className="hb-btn hb-btn-sm" onClick={() => refetch()}>Try again</button>
+              </div>
+            ) : isLoading ? (
+              <div className="hb-empty">
+                <span className="hb-note">loading structures</span>
+              </div>
+            ) : items.length === 0 ? (
+              <div className="hb-empty">
+                <Glyph name="dimer" size={40} ink="var(--hb-ink-4)" />
+                <span className="hb-note">{isFetching ? "loading structures" : "no structures match these filters"}</span>
+              </div>
+            ) : view === "wall" ? (
+              <div className="hb-wall">
+                {items.map((structure, i) => (
+                  <StructureCard key={structure.rcsb_id} structure={structure} ligandLookup={ligandLookup} index={i} />
+                ))}
+              </div>
+            ) : (
+              <StructureTable structures={items} ligandLookup={ligandLookup} />
+            )}
+          </div>
+
+          <div className="hb-foot-line">
+            <span className="hb-label">{items.length.toLocaleString()} shown of {totalCount.toLocaleString()}</span>
+            <div className="flex-1" />
+            {!isLoading && !isError && hasMore && nextCursor && (
+              <button type="button" className="hb-btn hb-btn-sm" onClick={() => setCursor(nextCursor)} disabled={isFetching}>
+                {isFetching ? "Loading" : `Load ${Math.min(DEFAULT_LIMIT, remaining || DEFAULT_LIMIT)} more`}
+              </button>
+            )}
+          </div>
+        </main>
       </div>
-    </div>
     </AssistantTargetProvider>
   );
 }
