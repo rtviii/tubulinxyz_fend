@@ -64,7 +64,31 @@ const REQUIRED_ARGS: Record<ViewerActionType, string[]> = {
   RemoveAnnotationTrack: ['label_match'],
   FocusBindingSite: ['chemical_id'],
   ShowChainInterface: ['auth_asym_id'],
+  SetChainRepresentation: ['auth_asym_ids', 'representation'],
+  SetChainColor: ['auth_asym_ids'], // color may be null (= family default)
+  SetLigandVisibility: ['chemical_id', 'visible'],
+  ShowResidues: ['auth_asym_id', 'start', 'end'],
+  StyleResidues: ['targets'],
+  IsolateResidues: ['targets'],
+  ClearShownResidues: [],
+  RotateCamera: ['degrees'],
+  ZoomCamera: ['factor'],
+  SetSpin: ['enabled'],
+  ResetView: [],
+  UndoLastChange: [],
 };
+
+// Actions whose effect instance.undoLastChange() can put back (visibility,
+// chain style, shown residues, spin, camera). A batch gets one undo point if it
+// holds any of them. Tracks, alignments and the binding-site / interface
+// drawings are not covered, so they do not create one.
+const UNDOABLE: ReadonlySet<ViewerActionType> = new Set<ViewerActionType>([
+  'FocusChain', 'FocusResidue', 'FocusResidueRange', 'ClearFocus',
+  'SetChainVisibility', 'IsolateChain',
+  'SetChainRepresentation', 'SetChainColor', 'SetLigandVisibility',
+  'ShowResidues', 'StyleResidues', 'IsolateResidues', 'ClearShownResidues',
+  'RotateCamera', 'ZoomCamera', 'SetSpin', 'ResetView',
+]);
 
 function validateAction(action: ViewerAction): string | null {
   const required = REQUIRED_ARGS[action.type];
@@ -80,10 +104,11 @@ export async function dispatchViewerActions(
   ctx: ViewerDispatchContext = {},
 ): Promise<ActionReport[]> {
   const reports: ActionReport[] = [];
+  if (actions.some((a) => UNDOABLE.has(a?.type))) instance.pushUndoPoint();
   for (const action of actions) {
     const invalid = validateAction(action);
     if (invalid) {
-      console.error('[viewerDispatcher] rejected action', action?.type, invalid);
+      console.warn('[viewerDispatcher] rejected action', action?.type, invalid);
       reports.push({ action, ok: false, error: invalid });
       continue;
     }
@@ -92,9 +117,10 @@ export async function dispatchViewerActions(
       reports.push({ action, ok: true });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      // Surface to console so the user can diagnose without waiting for the
-      // aggregated error toast (which is easy to miss).
-      console.error('[viewerDispatcher] action failed', action.type, action.args, msg);
+      // A warning, not console.error: the failure is already reported to the
+      // panel through `reports`, and Next's dev overlay opens on every
+      // console.error as if the page had crashed.
+      console.warn('[viewerDispatcher] action failed', action.type, action.args, msg);
       reports.push({ action, ok: false, error: msg });
       // Keep going — later actions may not depend on earlier ones succeeding.
     }
@@ -200,6 +226,64 @@ async function dispatchOne(
       }
       return;
     }
+    case 'SetChainRepresentation':
+      await instance.setChainStyle(a.args.auth_asym_ids, { representation: a.args.representation });
+      return;
+    case 'SetChainColor':
+      await instance.setChainStyle(a.args.auth_asym_ids, { color: a.args.color ?? null });
+      return;
+    case 'SetLigandVisibility':
+      instance.setLigandsVisibility(a.args.chemical_id, a.args.visible);
+      return;
+    case 'ShowResidues':
+      await instance.showResidues(a.args.auth_asym_id, a.args.start, a.args.end, a.args.representation ?? 'ball_and_stick');
+      return;
+    case 'StyleResidues': {
+      let drawn = 0;
+      for (const t of a.args.targets ?? []) {
+        drawn += await instance.styleResidues(
+          t.auth_asym_id,
+          { authSeqIds: t.auth_seq_ids, residueNames: t.residue_names },
+          a.args.representation ?? 'ball_and_stick',
+          t.color ?? a.args.color ?? undefined,
+          a.args.label ?? undefined,
+        );
+      }
+      if (drawn === 0) throw new Error(`no residues matched${a.args.label ? ` (${a.args.label})` : ''} in this structure`);
+      return;
+    }
+    case 'IsolateResidues': {
+      const drawn = await instance.isolateResidues(
+        (a.args.targets ?? []).map(t => ({
+          chainId: t.auth_asym_id, authSeqIds: t.auth_seq_ids, residueNames: t.residue_names, color: t.color ?? undefined,
+        })),
+        a.args.representation ?? 'ball_and_stick',
+        a.args.color ?? undefined,
+        a.args.label ?? undefined,
+        a.args.keep_ligands ?? [],
+      );
+      if (drawn === 0) throw new Error(`no residues matched${a.args.label ? ` (${a.args.label})` : ''} in this structure; nothing was hidden`);
+      return;
+    }
+    case 'ClearShownResidues':
+      await instance.clearShownResidues();
+      return;
+    case 'RotateCamera':
+      instance.rotateCamera(a.args.axis ?? 'y', a.args.degrees);
+      return;
+    case 'ZoomCamera':
+      instance.zoomCamera(a.args.factor);
+      return;
+    case 'SetSpin':
+      instance.setSpin(a.args.enabled);
+      return;
+    case 'ResetView':
+      await instance.resetView();
+      return;
+    case 'UndoLastChange':
+      // Honest failure rather than a silent no-op when the stack is empty.
+      if (!(await instance.undoLastChange())) throw new Error('there is nothing to undo');
+      return;
     default: {
       // Exhaustiveness check — if a new action type is added to the union
       // and not handled here, TypeScript errors at compile time.

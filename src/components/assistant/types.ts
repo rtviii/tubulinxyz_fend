@@ -42,7 +42,43 @@ export type ViewerAction =
   // BOTH easy and expert mode — the assistant's "where does <chain/partner>
   // bind" path when the partner is physically present in the structure.
   // partner_auth_asym_ids restricts the partners; omitted = every other chain.
-  | { type: 'ShowChainInterface'; args: { auth_asym_id: string; partner_auth_asym_ids?: string[] | null } };
+  | { type: 'ShowChainInterface'; args: { auth_asym_id: string; partner_auth_asym_ids?: string[] | null } }
+  // View verbs (VIEW_VERB_MODELS in the backend). Each changes only what it
+  // names. The backend has already resolved "all" / a family to explicit chain
+  // ids and normalized the representation and colour.
+  | { type: 'SetChainRepresentation'; args: { auth_asym_ids: string[]; representation: ChainReprName } }
+  // color: '#RRGGBB', or null for the family default.
+  | { type: 'SetChainColor'; args: { auth_asym_ids: string[]; color: string | null } }
+  // chemical_id 'ALL' = every ligand.
+  | { type: 'SetLigandVisibility'; args: { chemical_id: string; visible: boolean } }
+  // Draws a residue range (author numbering) on top of the view until cleared.
+  | { type: 'ShowResidues'; args: { auth_asym_id: string; start: number; end: number; representation?: ChainReprName } }
+  // Draws residue sets the backend resolved (a lookup's positions, a ligand's
+  // site, residue types) on top of the view, optionally coloured, until cleared.
+  | { type: 'StyleResidues'; args: ResidueSetArgs }
+  // The same sets, drawn alone: every chain is hidden, and every ligand that
+  // is not in keep_ligands ("all", or chemical ids).
+  | { type: 'IsolateResidues'; args: ResidueSetArgs & { keep_ligands?: string[] | 'all' } }
+  | { type: 'ClearShownResidues'; args: Record<string, never> }
+  // y: left/right (positive = right), x: up/down, z: roll.
+  | { type: 'RotateCamera'; args: { axis: 'x' | 'y' | 'z'; degrees: number } }
+  | { type: 'ZoomCamera'; args: { factor: number } }
+  | { type: 'SetSpin'; args: { enabled: boolean } }
+  | { type: 'ResetView'; args: Record<string, never> }
+  | { type: 'UndoLastChange'; args: Record<string, never> };
+
+export type ChainReprName = 'cartoon' | 'surface' | 'ball_and_stick' | 'spacefill';
+
+/** Residue sets as the backend resolved them. A target's own colour (set when
+ *  the set is coloured by a value, `color_by`) wins over the action's. */
+export interface ResidueSetArgs {
+  targets: Array<{ auth_asym_id: string; auth_seq_ids?: number[]; residue_names?: string[]; color?: string | null }>;
+  representation?: ChainReprName;
+  color?: string | null;
+  color_by?: string | null;
+  label?: string | null;
+  note?: string | null;
+}
 
 export type ViewerActionType = ViewerAction['type'];
 
@@ -150,6 +186,8 @@ export interface AssistantResult {
   // The landing panel keys card dimming on it.
   validation?: Record<string, { ok: boolean; reason?: string }>;
   trace?: AssistantTraceEntry[];
+  // Run diagnostics: the model that answered and the total latency.
+  meta?: { model?: string; served_model?: string; total_ms?: number } | null;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 import { AppDispatch, RootState } from '@/store/store';
 import { MolstarViewer } from '../core/MolstarViewer';
+import { rcsbModelSource } from '../core/rcsbSource';
 import { setStructureTransparency } from 'molstar/lib/mol-plugin-state/helpers/structure-transparency';
 import {  getMolstarLigandColor } from '../colors/palette';
 import {
@@ -25,6 +26,7 @@ import {
 import {
   buildChainQuery,
   buildResidueQuery,
+  buildResidueSetQuery,
   buildLigandQuery,
   buildSurroundingsQuery,
   executeQuery,
@@ -49,7 +51,9 @@ import {
 } from '../state/molstarInstancesSlice';
 import { Structure, StructureElement } from 'molstar/lib/mol-model/structure';
 import { Color } from 'molstar/lib/mol-util/color';
-import { Mat4 } from 'molstar/lib/mol-math/linear-algebra';
+import { Mat4, Quat, Vec3 } from 'molstar/lib/mol-math/linear-algebra';
+import { Camera } from 'molstar/lib/mol-canvas3d/camera';
+import { createStructureRepresentationParams } from 'molstar/lib/mol-plugin-state/helpers/structure-representation-params';
 import { isAlignableFamily } from '@/lib/profile_utils';
 import { StateTransforms } from 'molstar/lib/mol-plugin-state/transforms';
 import { StateSelection } from 'molstar/lib/mol-state';
@@ -77,6 +81,72 @@ const ALIGNED_CHAIN_COLOR = Color(0xE57373);
 const GHOST_ALPHA = 0.12;
 const LIGAND_PROXIMITY_RADIUS = 8; // angstroms
 const STRUCTURE_GHOST_TRANSPARENCY = 0.55;
+
+// ------------------------------------------------------------
+// Assistant-driven view state (per-chain style, shown residues, undo)
+// ------------------------------------------------------------
+
+export type ChainRepr = 'cartoon' | 'surface' | 'ball_and_stick' | 'spacefill';
+
+/** How a chain is drawn. `color` is '#RRGGBB', or null for the family default. */
+export interface ChainStyle {
+  representation: ChainRepr;
+  color: string | null;
+}
+
+export interface ShownResidues {
+  id: string;
+  auth_asym_id: string;
+  start: number;
+  end: number;
+  representation: ChainRepr;
+  // Set form (styleResidues): a residue list and/or residue names instead of a
+  // plain range; start/end then hold the extent of the list.
+  auth_seq_ids?: number[];
+  residue_names?: string[];
+  color?: string;   // "#RRGGBB"; absent = the chain's colour
+  label?: string;   // what the set is, in words ("LYS in the TA1 site")
+  count?: number;   // residues drawn
+}
+
+/** What differs from the default view, as plain data. Sent to the assistant
+ *  with each question so "the other chain" or "undo that" has a referent. */
+export interface AssistantViewState {
+  hidden_chains: string[];
+  hidden_ligands: string[];
+  styled_chains: Record<string, ChainStyle>;
+  shown_residues: ShownResidues[];
+  spin: boolean;
+  can_undo: boolean;
+}
+
+interface ViewSnapshot {
+  visibility: Record<string, boolean>;
+  chainStyles: [string, ChainStyle][];
+  shownResidues: ShownResidues[];
+  spinning: boolean;
+  camera: Camera.Snapshot | null;
+}
+
+const DEFAULT_CHAIN_STYLE: ChainStyle = { representation: 'cartoon', color: null };
+const UNDO_DEPTH = 20;
+// A molecular surface for every chain of a large assembly can freeze the tab;
+// past this many chains in one change the cheaper gaussian surface is used.
+const CHEAP_SURFACE_ABOVE = 6;
+
+function molstarRepr(r: ChainRepr, cheapSurface: boolean): { type: string; typeParams: Record<string, unknown> } {
+  // ignoreLight keeps every type in the flat, outlined style of the cartoon.
+  switch (r) {
+    case 'surface':
+      return { type: cheapSurface ? 'gaussian-surface' : 'molecular-surface', typeParams: { ignoreLight: true } };
+    case 'ball_and_stick':
+      return { type: 'ball-and-stick', typeParams: flatBallAndStickParams(0.2) };
+    case 'spacefill':
+      return { type: 'spacefill', typeParams: { ignoreLight: true } };
+    default:
+      return { type: 'cartoon', typeParams: { ignoreLight: true } };
+  }
+}
 
 export class MolstarInstance {
   // Track active window mask so we can re-apply after colorscheme changes
@@ -135,6 +205,16 @@ export class MolstarInstance {
   // ============================================================
 
   private focusColorOverrideSetup = false;
+
+  // Assistant-driven view state. Only chains that differ from the default are
+  // in chainStyles. All of it is dropped when the structure is cleared.
+  private chainStyles: Map<string, ChainStyle> = new Map();
+  private shownResidues: Map<string, ShownResidues & { ref: string }> = new Map();
+  private spinning = false;
+  private undoStack: ViewSnapshot[] = [];
+  // Chains and ligands that isolateResidues() hid, so resetView() can show them
+  // again in expert view, where it otherwise leaves visibility alone.
+  private isolationHid: Set<string> = new Set();
   private get instanceState() {
     return this.getState().molstarInstances.instances[this.id];
   }
@@ -527,9 +607,9 @@ private componentLabelText(key: string, component: Component): string {
       const family = this.getChainFamily(component.chainId);
       const isAlphaBeta = family === 'tubulin_alpha' || family === 'tubulin_beta';
 
-      const color = (enabled && isAlphaBeta)
+      const color = this.chainColorOverride(component.chainId) ?? ((enabled && isAlphaBeta)
         ? getMolstarGhostColor(family)
-        : getMolstarColorForFamily(family);
+        : getMolstarColorForFamily(family));
 
       const reprCells = this.findReprCells(component.ref);
       for (const cell of reprCells) {
@@ -625,9 +705,9 @@ private componentLabelText(key: string, component: Component): string {
     const family = this.getChainFamily(chainId);
     const ghost = this.instanceState.ghostMode;
     const isAlphaBeta = family === 'tubulin_alpha' || family === 'tubulin_beta';
-    const originalColor = (ghost && isAlphaBeta)
+    const originalColor = this.chainColorOverride(chainId) ?? ((ghost && isAlphaBeta)
       ? getMolstarGhostColor(family)
-      : getMolstarColorForFamily(family);
+      : getMolstarColorForFamily(family));
     const reprCells = this.findReprCells(component.ref);
     if (reprCells.length === 0) return;
 
@@ -794,8 +874,8 @@ const color = getMolstarGhostColor(family);
     try {
       await this.clearCurrentStructure();
 
-      const url = `https://models.rcsb.org/${pdbId.toUpperCase()}.bcif`;
-      const structureRef = await this.viewer.loadFromUrl(url, true, pdbId.toUpperCase());
+      const source = await rcsbModelSource(pdbId);
+      const structureRef = await this.viewer.loadFromUrl(source.url, source.isBinary, pdbId.toUpperCase());
 
       if (!this.viewer.ctx) throw new Error('Viewer not initialized');
 
@@ -864,6 +944,8 @@ const color = getMolstarGhostColor(family);
   // ============================================================
 
   async enterMonomerView(chainId: string): Promise<void> {
+    this.undoStack = [];
+    this.isolationHid.clear();
     // Expert mode requires a populated MSA, which only exists for families with
     // an alignment (alpha/beta tubulin). Block other families here as a backstop
     // so no entry path (URL deep-link, assistant, stray sidebar) can open an
@@ -910,6 +992,8 @@ const color = getMolstarGhostColor(family);
   }
 
   async exitMonomerView(): Promise<void> {
+    this.undoStack = [];
+    this.isolationHid.clear();
     const previousChainId = this.activeMonomerChainId;
 
     // Restore ghost chain's original appearance before showing everything
@@ -943,6 +1027,8 @@ const color = getMolstarGhostColor(family);
   }
 
   async switchMonomerChain(newChainId: string): Promise<void> {
+    this.undoStack = [];
+    this.isolationHid.clear();
     const currentChainId = this.activeMonomerChainId;
     if (currentChainId === newChainId) return;
 
@@ -1049,8 +1135,8 @@ const color = getMolstarGhostColor(family);
 
     let fullStructure: Awaited<ReturnType<typeof plugin.builders.structure.createStructure>> | null = null;
     try {
-      const url = `https://models.rcsb.org/${sourcePdbId.toUpperCase()}.bcif`;
-      const data = await plugin.builders.data.download({ url, isBinary: true, label: sourcePdbId });
+      const source = await rcsbModelSource(sourcePdbId);
+      const data = await plugin.builders.data.download({ ...source, label: sourcePdbId });
       const trajectory = await plugin.builders.structure.parseTrajectory(data, 'mmcif');
       const model = await plugin.builders.structure.createModel(trajectory);
       fullStructure = await plugin.builders.structure.createStructure(model);
@@ -1895,6 +1981,10 @@ const color = getMolstarGhostColor(family);
   async clearCurrentStructure(): Promise<void> {
   this.labelManager?.dispose();
   this.labelManager = null;
+  this.chainStyles.clear();
+  this.shownResidues.clear();
+  this.undoStack = [];
+  this.isolationHid.clear();
   this.viewer.clearFocus();
   await this.viewer.clear();
   this.dispatch(clearInstance(this.id));
@@ -2191,6 +2281,403 @@ const color = getMolstarGhostColor(family);
         await plugin.build().delete(ref).commit();
       } catch { /* component may already be gone */ }
     };
+  }
+
+  // ============================================================
+  // Assistant view verbs: chain style, shown residues, camera, undo
+  // ============================================================
+
+  private chainColorOverride(chainId: string): Color | undefined {
+    const hex = this.chainStyles.get(chainId)?.color;
+    return hex ? Color.fromHexStyle(hex) : undefined;
+  }
+
+  /** The colour a chain's representation should carry now: the assistant's
+   *  override if there is one, otherwise the ghost or family colour. */
+  private currentChainColor(chainId: string): Color {
+    const override = this.chainColorOverride(chainId);
+    if (override !== undefined) return override;
+    const family = this.getChainFamily(chainId);
+    const isAlphaBeta = family === 'tubulin_alpha' || family === 'tubulin_beta';
+    return (this.instanceState.ghostMode && isAlphaBeta)
+      ? getMolstarGhostColor(family)
+      : getMolstarColorForFamily(family);
+  }
+
+  /** Bring each chain to its target style in one state update. A colour-only
+   *  change keeps the geometry; a type change rebuilds that chain's. */
+  private async applyChainStyles(targets: Map<string, ChainStyle>): Promise<void> {
+    const plugin = this.viewer.ctx;
+    if (!plugin || targets.size === 0) return;
+    const builder = plugin.build();
+    const cheapSurface = targets.size > CHEAP_SURFACE_ABOVE;
+    let touched = false;
+
+    for (const [chainId, next] of Array.from(targets.entries())) {
+      const component = this.getComponent(chainId);
+      if (!component || !isPolymerComponent(component)) continue;
+      const prev = this.chainStyles.get(chainId) ?? DEFAULT_CHAIN_STYLE;
+
+      // Record first, so currentChainColor() sees the new override.
+      if (next.representation === 'cartoon' && next.color === null) this.chainStyles.delete(chainId);
+      else this.chainStyles.set(chainId, { ...next });
+      const value = this.currentChainColor(chainId);
+
+      for (const cell of this.findReprCells(component.ref)) {
+        if (next.representation !== prev.representation) {
+          const { type, typeParams } = molstarRepr(next.representation, cheapSurface);
+          const structure = this.viewer.getStructureFromRef(component.ref);
+          builder.to(cell.transform.ref).update(
+            createStructureRepresentationParams(plugin, structure, {
+              type, typeParams, color: 'uniform', colorParams: { value },
+            } as any)
+          );
+        } else {
+          builder.to(cell.transform.ref).update(
+            StateTransforms.Representation.StructureRepresentation3D,
+            old => ({ ...old, colorTheme: { name: 'uniform', params: { value } } })
+          );
+        }
+        touched = true;
+      }
+    }
+    if (touched) await builder.commit();
+  }
+
+  /** Change the representation and/or colour of some chains, leaving the rest
+   *  of the view alone. Returns how many chains were changed. */
+  async setChainStyle(chainIds: string[], patch: Partial<ChainStyle>): Promise<number> {
+    const targets = new Map<string, ChainStyle>();
+    for (const id of chainIds) {
+      const component = this.getComponent(id);
+      if (!component || !isPolymerComponent(component)) continue;
+      targets.set(id, { ...(this.chainStyles.get(id) ?? DEFAULT_CHAIN_STYLE), ...patch });
+    }
+    if (targets.size === 0) throw new Error(`no such chain here: ${chainIds.join(', ')}`);
+    await this.applyChainStyles(targets);
+    return targets.size;
+  }
+
+  /** Show or hide every instance of a ligand ('all' for every ligand). */
+  setLigandsVisibility(chemicalId: string, visible: boolean): number {
+    const want = chemicalId.trim().toUpperCase();
+    let n = 0;
+    for (const [key, component] of Object.entries(this.instanceState.components)) {
+      if (!isLigandComponent(component)) continue;
+      if (want !== 'ALL' && component.compId.toUpperCase() !== want) continue;
+      this.setLigandVisibility(key, visible);
+      n++;
+    }
+    if (n === 0) throw new Error(want === 'ALL' ? 'this structure has no ligands' : `no ${want} in this structure`);
+    return n;
+  }
+
+  /** Draw a residue range of a chain on top of what is there (sticks by
+   *  default), and keep it until clearShownResidues(). Author numbering. */
+  async showResidues(chainId: string, start: number, end: number, representation: ChainRepr = 'ball_and_stick'): Promise<void> {
+    const plugin = this.viewer.ctx;
+    const structureRef = this.instanceState.structureRef;
+    if (!plugin || !structureRef) throw new Error('no structure is loaded');
+    const [lo, hi] = start <= end ? [start, end] : [end, start];
+    const id = `${chainId}:${lo}-${hi}`;
+    await this.clearShownResidues(id);
+
+    const component = await plugin.builders.structure.tryCreateComponentFromExpression(
+      structureRef,
+      buildResidueQuery(chainId, lo, hi),
+      `shown-residues-${this.loadedStructure ?? 'primary'}-${id}`,
+      { label: `Residues ${id}` }
+    );
+    if (!component) throw new Error(`chain ${chainId} has no residues ${lo}-${hi} in this structure`);
+
+    const { type, typeParams } = molstarRepr(representation, false);
+    await plugin.builders.structure.representation.addRepresentation(component, {
+      type,
+      typeParams,
+      color: 'element-symbol',
+      colorParams: { carbonColor: { name: 'uniform', params: { value: this.currentChainColor(chainId) } } },
+    } as any);
+    this.shownResidues.set(id, { id, auth_asym_id: chainId, start: lo, end: hi, representation, ref: component.ref });
+  }
+
+  /**
+   * Draw a residue SET of a chain on top of what is there and keep it until
+   * clearShownResidues(): residues picked by a number list (author numbering),
+   * by residue name, or both. `color` paints the carbons; without it they take
+   * the chain's colour. Returns how many residues were drawn.
+   */
+  async styleResidues(
+    chainId: string,
+    sel: { authSeqIds?: number[]; residueNames?: string[] },
+    representation: ChainRepr = 'ball_and_stick',
+    color?: string,
+    label?: string,
+  ): Promise<number> {
+    const plugin = this.viewer.ctx;
+    const structureRef = this.instanceState.structureRef;
+    if (!plugin || !structureRef) throw new Error('no structure is loaded');
+    const ids = sel.authSeqIds?.length ? Array.from(new Set(sel.authSeqIds)).sort((a, b) => a - b) : undefined;
+    const names = sel.residueNames?.length ? sel.residueNames.map(n => n.toUpperCase()) : undefined;
+    if (!ids && !names) throw new Error('no residues were named');
+
+    // Same set drawn again (another style or colour) replaces the earlier one.
+    let h = 5381;
+    for (const ch of `${ids?.join(',') ?? '*'}|${names?.join(',') ?? '*'}`) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0;
+    const id = `${chainId}:set-${h.toString(36)}`;
+    await this.clearShownResidues(id);
+
+    const component = await plugin.builders.structure.tryCreateComponentFromExpression(
+      structureRef,
+      buildResidueSetQuery(chainId, ids, names),
+      `shown-residues-${this.loadedStructure ?? 'primary'}-${id}`,
+      { label: label ?? `Residues ${id}` }
+    );
+    if (!component) return 0;
+    const count = (component.cell?.obj?.data as { polymerResidueCount?: number } | undefined)?.polymerResidueCount ?? 0;
+
+    const { type, typeParams } = molstarRepr(representation, false);
+    await plugin.builders.structure.representation.addRepresentation(component, {
+      type,
+      typeParams,
+      color: 'element-symbol',
+      colorParams: { carbonColor: { name: 'uniform', params: { value: color ? Color.fromHexStyle(color) : this.currentChainColor(chainId) } } },
+    } as any);
+    this.shownResidues.set(id, {
+      id, auth_asym_id: chainId,
+      start: ids ? ids[0] : 0, end: ids ? ids[ids.length - 1] : 0,
+      representation, auth_seq_ids: ids, residue_names: names, color, label, count,
+      ref: component.ref,
+    });
+    return count;
+  }
+
+  /**
+   * Show ONLY these residue sets: draw them as styleResidues() does (a target's
+   * own colour wins over `color`), drop the sets drawn earlier, and hide every
+   * chain, and every ligand whose chemical id is not in `keepLigands`. The
+   * chains' components are hidden, not masked with transparency, so this shares
+   * nothing with ghost mode or the sequence-window mask. Undo and resetView()
+   * bring the rest back. Returns how many residues were drawn; when nothing
+   * matched, nothing is hidden.
+   */
+  async isolateResidues(
+    targets: Array<{ chainId: string; authSeqIds?: number[]; residueNames?: string[]; color?: string }>,
+    representation: ChainRepr = 'ball_and_stick',
+    color?: string,
+    label?: string,
+    keepLigands: string[] | 'all' = [],
+  ): Promise<number> {
+    const earlier = Array.from(this.shownResidues.entries()).map(([id, r]) => [id, r.ref] as [string, string]);
+    let drawn = 0;
+    for (const t of targets) {
+      drawn += await this.styleResidues(
+        t.chainId, { authSeqIds: t.authSeqIds, residueNames: t.residueNames }, representation, t.color ?? color, label);
+    }
+    if (drawn === 0) return 0;
+    // A set this call redrew has a new ref; one it did not touch still has its old one.
+    for (const [id, ref] of earlier) {
+      if (this.shownResidues.get(id)?.ref === ref) await this.clearShownResidues(id);
+    }
+
+    const state = this.instanceState;
+    const keep = keepLigands === 'all' ? null : new Set(keepLigands.map(k => k.toUpperCase()));
+    for (const [key, component] of Object.entries(state.components)) {
+      if (state.componentStates[key]?.visible === false) continue;
+      if (isPolymerComponent(component)) {
+        this.setChainVisibility(key, false);
+        this.isolationHid.add(key);
+      } else if (isLigandComponent(component) && keep && !keep.has(component.compId.toUpperCase())) {
+        this.setLigandVisibility(key, false);
+        this.isolationHid.add(key);
+      }
+    }
+
+    const structure = this.viewer.getCurrentStructure();
+    if (structure) {
+      let all: StructureElement.Loci | null = null;
+      for (const t of targets) {
+        const ids = t.authSeqIds?.length ? t.authSeqIds : undefined;
+        const names = t.residueNames?.length ? t.residueNames.map(n => n.toUpperCase()) : undefined;
+        const loci = executeQuery(buildResidueSetQuery(t.chainId, ids, names), structure);
+        if (loci) all = all ? StructureElement.Loci.union(all, loci) : loci;
+      }
+      if (all) this.viewer.focusLoci(all, 300);
+    }
+    return drawn;
+  }
+
+  /** Remove one shown-residue component by id, or all of them. */
+  async clearShownResidues(id?: string): Promise<void> {
+    const plugin = this.viewer.ctx;
+    if (!plugin) return;
+    const ids = id ? [id] : Array.from(this.shownResidues.keys());
+    for (const key of ids) {
+      const entry = this.shownResidues.get(key);
+      if (!entry) continue;
+      try { await plugin.build().delete(entry.ref).commit(); } catch { /* already gone */ }
+      this.shownResidues.delete(key);
+    }
+  }
+
+  /**
+   * Turn the view by `degrees` about a screen axis, around the current target.
+   * Positive y turns the structure to the right, positive x tips its top toward
+   * the viewer, positive z rolls it clockwise. (The camera orbits the other way.)
+   */
+  rotateCamera(axis: 'x' | 'y' | 'z', degrees: number, durationMs = 450): void {
+    const plugin = this.viewer.ctx;
+    const canvas = plugin?.canvas3d;
+    if (!plugin || !canvas) throw new Error('the viewer is not ready');
+    const snap = canvas.camera.getSnapshot();
+    const dir = Vec3.sub(Vec3(), snap.position, snap.target);
+    const view = Vec3.normalize(Vec3(), dir);
+    const up = Vec3.normalize(Vec3(), snap.up);
+    const side = Vec3.normalize(Vec3(), Vec3.cross(Vec3(), up, view));
+    const worldAxis = axis === 'x' ? side : axis === 'y' ? up : view;
+    const rot = Quat.setAxisAngle(Quat(), worldAxis, (-degrees * Math.PI) / 180);
+    const position = Vec3.add(Vec3(), snap.target, Vec3.transformQuat(Vec3(), dir, rot));
+    const newUp = Vec3.transformQuat(Vec3(), snap.up, rot);
+    plugin.managers.camera.setSnapshot({ position, up: newUp }, durationMs);
+  }
+
+  /** factor > 1 zooms in, < 1 zooms out; target and direction are kept. */
+  zoomCamera(factor: number, durationMs = 300): void {
+    const plugin = this.viewer.ctx;
+    const canvas = plugin?.canvas3d;
+    if (!plugin || !canvas) throw new Error('the viewer is not ready');
+    const { target, radius } = canvas.camera.state;
+    const snapshot = canvas.camera.getFocus(target, Math.max(radius, 0.01) / Math.max(factor, 0.01));
+    plugin.managers.camera.setSnapshot(snapshot, durationMs);
+  }
+
+  setSpin(enabled: boolean): void {
+    const canvas = this.viewer.ctx?.canvas3d;
+    if (!canvas) throw new Error('the viewer is not ready');
+    canvas.setProps({
+      trackball: {
+        ...canvas.props.trackball,
+        animate: enabled ? { name: 'spin', params: { speed: 0.15 } } : { name: 'off', params: {} },
+      },
+    } as any);
+    this.spinning = enabled;
+  }
+
+  /** What currently differs from the default view, as plain data. */
+  getViewState(): AssistantViewState {
+    const state = this.instanceState;
+    const hiddenChains: string[] = [];
+    const hiddenLigands = new Set<string>();
+    for (const [key, component] of Object.entries(state.components)) {
+      if (state.componentStates[key]?.visible !== false) continue;
+      if (isPolymerComponent(component)) hiddenChains.push(key);
+      else hiddenLigands.add(component.compId);
+    }
+    return {
+      hidden_chains: hiddenChains,
+      hidden_ligands: Array.from(hiddenLigands),
+      styled_chains: Object.fromEntries(Array.from(this.chainStyles.entries()).map(([k, v]) => [k, { ...v }])),
+      shown_residues: Array.from(this.shownResidues.values()).map(({ ref: _ref, auth_seq_ids: _ids, ...rest }) => rest),
+      spin: this.spinning,
+      can_undo: this.undoStack.length > 0,
+    };
+  }
+
+  /** Remember the view as it is, so the next change can be undone. Called once
+   *  per batch of viewer actions, before they run. */
+  pushUndoPoint(): void {
+    const state = this.instanceState;
+    const visibility: Record<string, boolean> = {};
+    for (const key of Object.keys(state.components)) {
+      visibility[key] = state.componentStates[key]?.visible !== false;
+    }
+    this.undoStack.push({
+      visibility,
+      chainStyles: Array.from(this.chainStyles.entries()).map(([k, v]) => [k, { ...v }] as [string, ChainStyle]),
+      shownResidues: Array.from(this.shownResidues.values()).map(({ ref: _ref, ...rest }) => rest),
+      spinning: this.spinning,
+      camera: this.viewer.ctx?.canvas3d?.camera.getSnapshot() ?? null,
+    });
+    if (this.undoStack.length > UNDO_DEPTH) this.undoStack.shift();
+  }
+
+  /**
+   * Put the view back to the last undo point: visibility, chain styles, shown
+   * residues, spin and camera. Binding-site and interface drawings, annotation
+   * tracks and alignments are not part of it. Returns false if there is nothing
+   * to undo.
+   */
+  async undoLastChange(): Promise<boolean> {
+    const snap = this.undoStack.pop();
+    if (!snap) return false;
+    const state = this.instanceState;
+
+    for (const [key, component] of Object.entries(state.components)) {
+      const want = snap.visibility[key];
+      if (want === undefined || want === (state.componentStates[key]?.visible !== false)) continue;
+      if (isPolymerComponent(component)) this.setChainVisibility(key, want);
+      else this.setLigandVisibility(key, want);
+    }
+    for (const key of Array.from(this.isolationHid)) {
+      if (snap.visibility[key] !== false) this.isolationHid.delete(key);  // shown again by this undo
+    }
+
+    const saved = new Map(snap.chainStyles);
+    const targets = new Map<string, ChainStyle>();
+    for (const id of Array.from(new Set([...Array.from(this.chainStyles.keys()), ...Array.from(saved.keys())]))) {
+      const want = saved.get(id) ?? DEFAULT_CHAIN_STYLE;
+      const now = this.chainStyles.get(id) ?? DEFAULT_CHAIN_STYLE;
+      if (want.representation !== now.representation || want.color !== now.color) targets.set(id, want);
+    }
+    await this.applyChainStyles(targets);
+
+    const keep = new Set(snap.shownResidues.map(r => r.id));
+    for (const id of Array.from(this.shownResidues.keys())) {
+      if (!keep.has(id)) await this.clearShownResidues(id);
+    }
+    for (const r of snap.shownResidues) {
+      if (this.shownResidues.has(r.id)) continue;
+      if (r.auth_seq_ids || r.residue_names) {
+        await this.styleResidues(r.auth_asym_id, { authSeqIds: r.auth_seq_ids, residueNames: r.residue_names }, r.representation, r.color, r.label);
+      } else {
+        await this.showResidues(r.auth_asym_id, r.start, r.end, r.representation);
+      }
+    }
+
+    if (snap.spinning !== this.spinning) this.setSpin(snap.spinning);
+    if (snap.camera) this.viewer.ctx?.managers.camera.setSnapshot(snap.camera, 300);
+    return true;
+  }
+
+  /** Back to the default view: default chain styles, nothing extra drawn, no
+   *  spin, highlights cleared, camera reset. In the whole-structure view every
+   *  chain and ligand is shown again; expert view keeps its own visibility. */
+  async resetView(): Promise<void> {
+    const targets = new Map<string, ChainStyle>();
+    for (const id of Array.from(this.chainStyles.keys())) targets.set(id, { ...DEFAULT_CHAIN_STYLE });
+    await this.applyChainStyles(targets);
+    await this.clearShownResidues();
+
+    if (this.viewMode === 'structure') {
+      const state = this.instanceState;
+      for (const [key, component] of Object.entries(state.components)) {
+        if (state.componentStates[key]?.visible !== false) continue;
+        if (isPolymerComponent(component)) this.setChainVisibility(key, true);
+        else this.setLigandVisibility(key, true);
+      }
+    } else {
+      // Expert view keeps its own visibility, except what an isolation hid.
+      const state = this.instanceState;
+      for (const key of Array.from(this.isolationHid)) {
+        const component = state.components[key];
+        if (!component || state.componentStates[key]?.visible !== false) continue;
+        if (isPolymerComponent(component)) this.setChainVisibility(key, true);
+        else this.setLigandVisibility(key, true);
+      }
+    }
+    this.isolationHid.clear();
+    if (this.spinning) this.setSpin(false);
+    this.clearHighlight();
+    this.viewer.resetCamera();
   }
 
 dispose(): void {

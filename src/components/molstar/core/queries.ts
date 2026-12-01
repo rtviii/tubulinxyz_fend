@@ -34,6 +34,18 @@ export const buildMultiResidueQuery = (chainId: string, authSeqIds: number[]) =>
   });
 };
 
+// Residues of one chain picked by a number list and/or by residue name (three-
+// letter codes). When both are given a residue must satisfy both.
+export const buildResidueSetQuery = (chainId: string, authSeqIds?: number[], residueNames?: string[]) => {
+  const tests: any[] = [];
+  if (authSeqIds?.length) tests.push(MS.core.set.has([MS.set(...authSeqIds), MS.ammp('auth_seq_id')]));
+  if (residueNames?.length) tests.push(MS.core.set.has([MS.set(...residueNames), MS.ammp('auth_comp_id')]));
+  return MS.struct.generator.atomGroups({
+    'chain-test': MS.core.rel.eq([MS.ammp('auth_asym_id'), chainId]),
+    ...(tests.length ? { 'residue-test': tests.length === 1 ? tests[0] : MS.core.logic.and(tests) } : {}),
+  });
+};
+
 // Select every chain whose auth_asym_id is in the given set, in one query.
 // Used to highlight all copies of an entity at once (large structures have
 // dozens of copies — one query beats one highlight call per chain).
