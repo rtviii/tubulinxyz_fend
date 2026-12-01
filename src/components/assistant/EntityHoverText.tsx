@@ -20,7 +20,6 @@ import {
   applyFocus,
   canGroundOnDemo,
   formatFamily,
-  toneFor,
   type DemoGrounding,
 } from './entityHighlight';
 
@@ -118,11 +117,12 @@ export function EntityHoverText({ text, entities, instance, grounding }: EntityH
     const matched = m[1];
     const entry = matches.find((x) => x.text.toLowerCase() === matched.toLowerCase());
     if (entry) {
-      const tone = toneFor(entry.entity);
+      // One quiet mark for every kind of entity: a dotted accent underline. What it is shows
+      // in the 3D view on hover, not in a tint here.
       out.push(
         <span
           key={key++}
-          className={`rounded px-0.5 -mx-0.5 border-b border-dotted cursor-pointer transition-colors ${tone}`}
+          className="border-b border-dotted border-hb-accent text-hb-ink-1 cursor-pointer transition-colors hover:border-solid hover:text-hb-head-accent"
           onMouseEnter={() => applyHighlight(instance, entry.entity, true)}
           onMouseLeave={() => applyHighlight(instance, entry.entity, false)}
           onClick={() => applyFocus(instance, entry.entity)}

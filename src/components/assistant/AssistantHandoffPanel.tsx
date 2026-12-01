@@ -88,11 +88,10 @@ export function AssistantHandoffPanel({
         onClick={() => { if (!yieldToLiveResponse) setCollapsed(false); }}
         title="Show assistant summary"
         aria-label="Show assistant summary"
-        className="grid place-items-center w-8 h-8 rounded-full
-                   bg-white/80 backdrop-blur border border-slate-200/60 shadow-lg
-                   text-violet-500 hover:text-violet-600 hover:bg-white transition-colors pointer-events-auto"
+        className="hb-pop hb-icon-btn pointer-events-auto"
+        style={{ width: 24, height: 24, color: 'var(--hb-accent)' }}
       >
-        <Sparkles size={14} />
+        <Sparkles size={12} strokeWidth={1.5} />
       </button>
     );
   }
@@ -109,17 +108,17 @@ export function AssistantHandoffPanel({
 
   return (
     <div className="w-[340px] max-w-[calc(100vw-1.5rem)] pointer-events-auto">
-      <div className="rounded-xl border border-slate-200/80 bg-white/95 backdrop-blur-sm shadow-lg overflow-hidden">
+      <div className="hb-pop overflow-hidden">
         {/* Header */}
-        <div className="px-3 py-1.5 flex items-center gap-1.5 border-b border-slate-100">
-          <Sparkles size={11} className="text-violet-500" />
-          <span className="flex-1 text-[9px] font-semibold uppercase tracking-wider text-slate-400">
+        <div className="pl-[11px] pr-1.5 py-1 flex items-center gap-1.5 border-b border-hb-line">
+          <Sparkles size={11} strokeWidth={1.5} className="text-hb-accent" />
+          <span className="hb-sec-title flex-1">
             Assistant
           </span>
           <button
             type="button"
             onClick={() => setCollapsed(true)}
-            className="-mr-1 p-0.5 rounded text-slate-300 hover:text-slate-600 hover:bg-slate-100 transition-colors"
+            className="hb-icon-btn"
             aria-label="Minimize"
             title="Minimize"
           >
@@ -130,9 +129,9 @@ export function AssistantHandoffPanel({
         <div className="max-h-[60vh] overflow-y-auto">
           {/* The question the user actually typed. */}
           {handoff.question && (
-            <div className="px-3 pt-2 pb-1.5">
-              <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">You asked</p>
-              <p className="mt-0.5 text-[12px] text-slate-700 leading-snug italic">
+            <div className="px-[11px] pt-2 pb-1.5">
+              <p className="hb-label">You asked</p>
+              <p className="mt-0.5 font-mono text-[11px] text-hb-ink-1 leading-[1.45]">
                 &ldquo;{handoff.question}&rdquo;
               </p>
             </div>
@@ -140,17 +139,17 @@ export function AssistantHandoffPanel({
 
           {/* Actions taken. */}
           {actionLines.length > 0 && (
-            <div className="px-3 py-1.5 border-t border-slate-100">
-              <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+            <div className="px-[11px] py-1.5">
+              <p className="hb-label mb-1">
                 What I did
               </p>
               <ul className="space-y-1">
                 {actionLines.map((line, i) => (
                   <li
                     key={i}
-                    className="flex items-start gap-1.5 text-[11px] text-slate-700 leading-snug"
+                    className="flex items-start gap-1.5 text-[11px] text-hb-ink-2 leading-[1.4]"
                   >
-                    <Check size={11} className="flex-shrink-0 mt-[2px] text-emerald-500" />
+                    <Check size={11} strokeWidth={1.5} className="flex-shrink-0 mt-[2px] text-hb-ok" />
                     <span>{line}</span>
                   </li>
                 ))}
@@ -160,11 +159,11 @@ export function AssistantHandoffPanel({
 
           {/* Raw llm/database exchange as openable JSON. */}
           {exchange && (
-            <div className="border-t border-slate-100">
+            <div className="border-t border-hb-line">
               <button
                 type="button"
                 onClick={() => setShowJson((v) => !v)}
-                className="w-full px-3 py-1.5 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-slate-400 hover:text-slate-600 transition-colors"
+                className="hb-label w-full px-[11px] py-1.5 flex items-center gap-1 hover:text-hb-ink-1"
               >
                 <ChevronRight
                   size={11}
@@ -173,18 +172,19 @@ export function AssistantHandoffPanel({
                 Data used
               </button>
               {showJson && (
-                <div className="px-3 pb-2">
+                <div className="px-[11px] pb-2">
                   <div className="relative">
                     <button
                       type="button"
                       onClick={copyJson}
-                      className="absolute top-1 right-1 z-10 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white/80 border border-slate-200 text-[9px] text-slate-400 hover:text-slate-700 transition-colors"
+                      className="hb-tag hb-tag-pick absolute top-1 right-1 z-10"
+                      style={{ background: 'var(--hb-page)' }}
                       title="Copy JSON"
                     >
                       <Copy size={9} />
                       {copied ? 'Copied' : 'Copy'}
                     </button>
-                    <pre className="max-h-[34vh] overflow-auto rounded-md bg-slate-50 border border-slate-100 p-2 text-[10px] leading-snug font-mono text-slate-600 whitespace-pre">
+                    <pre className="max-h-[34vh] overflow-auto border-l border-hb-line pl-2 py-1 text-[10px] leading-snug font-mono text-hb-ink-3 whitespace-pre">
                       {exchangeText}
                     </pre>
                   </div>

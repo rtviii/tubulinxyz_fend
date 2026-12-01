@@ -3,12 +3,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { LucideIcon } from 'lucide-react';
-import { X } from 'lucide-react';
+import { Undo2, X } from 'lucide-react';
 import {
   useAssistantTarget,
   type AssistantConfirmPayload,
 } from '@/components/assistant/AssistantTargetContext';
 import { logQuery } from '@/lib/queryLog';
+import { AssistantModelToggle } from '@/lib/assistantModel';
 
 /**
  * Shared floating-pill shell used across landing, catalogue, and structure pages.
@@ -292,6 +293,20 @@ export function PillChatInput({
     setStatus({ kind: 'idle' });
   };
 
+  // Undo the last view change. Local to the page: no request, no model call.
+  const handleUndo = async () => {
+    if (!target?.undo) return;
+    setStatus({ kind: 'loading' });
+    try {
+      const r = await target.undo.run();
+      if (r.error) setStatus({ kind: 'error', message: r.error });
+      else setStatus({ kind: 'done', summary: r.summary ?? 'Last change undone.' });
+    } catch (e) {
+      setStatus({ kind: 'error', message: e instanceof Error ? e.message : String(e) });
+    }
+  };
+  const canUndo = !!target?.undo?.available;
+
   const loading = status.kind === 'loading' || status.kind === 'applying';
   const showPopover = status.kind === 'done' || status.kind === 'clarify' || status.kind === 'error';
   const showConfirm = status.kind === 'confirm';
@@ -310,7 +325,7 @@ export function PillChatInput({
         placeholder={placeholder ?? target.placeholder ?? 'Ask...'}
         disabled={loading}
         className={`w-full h-7 rounded-full bg-white/90
-                   px-3 pr-9 text-[11px]
+                   px-3 ${canUndo ? 'pr-14' : 'pr-9'} text-[11px]
                    text-slate-700 placeholder:text-slate-400
                    outline-none focus:bg-white
                    transition-colors
@@ -318,6 +333,21 @@ export function PillChatInput({
                      ? 'border border-indigo-300 bg-indigo-50/40'
                      : 'border border-slate-200/60 focus:border-indigo-400'}`}
       />
+      {!loading && target.target === 'viewer' && (
+        <AssistantModelToggle className="absolute right-1.5 top-1/2 -translate-y-1/2" />
+      )}
+      {!loading && canUndo && (
+        <button
+          type="button"
+          onClick={handleUndo}
+          title="Undo the last view change"
+          aria-label="Undo the last view change"
+          className="absolute right-8 top-1/2 -translate-y-1/2 p-0.5 rounded
+                     text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
+        >
+          <Undo2 size={12} />
+        </button>
+      )}
       {loading && (
         <span
           className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-end gap-[3px] pointer-events-none"
@@ -419,7 +449,18 @@ export function PillChatInput({
           {status.kind === 'error' && <span>Error: {status.message}</span>}
           {status.kind === 'clarify' && <span>{status.message}</span>}
           {status.kind === 'done' && (
-            <span>{status.summary || 'Done.'}</span>
+            <span className="flex items-baseline gap-2">
+              <span className="flex-1">{status.summary || 'Done.'}</span>
+              {canUndo && (
+                <button
+                  type="button"
+                  onClick={handleUndo}
+                  className="shrink-0 text-indigo-600 hover:text-indigo-800 hover:underline"
+                >
+                  Undo
+                </button>
+              )}
+            </span>
           )}
         </div>
       )}

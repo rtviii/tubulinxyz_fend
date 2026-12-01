@@ -24,6 +24,7 @@ import { cardToHref } from './globalCommandDispatcher';
 import { dispatchViewerActions } from './viewerCommandDispatcher';
 import { PillifiedText, inlineEntitiesFromCard } from './PillifiedText';
 import { AssistantAnswer } from './AssistantAnswer';
+import { AssistantModelBadge } from '@/lib/assistantModel';
 import { AssistantTable } from './AssistantTable';
 import { ActionPlanCard, type PlanStep } from './ActionPlanCard';
 import { EntityHoverText } from './EntityHoverText';
@@ -35,7 +36,6 @@ import {
   applyFocus,
   canGroundOnDemo,
   labelFor,
-  toneFor,
   type DemoGrounding,
 } from './entityHighlight';
 import { useAppDispatch } from '@/store/store';
@@ -52,13 +52,14 @@ const ACTION_CTA: Record<ActionKind, string> = {
   clarify: 'Clarify',
 };
 
-const ACTION_META: Record<ActionKind, { label: string; Icon: typeof LayoutGrid; tone: string }> = {
-  open_catalogue: { label: 'Browse', Icon: LayoutGrid, tone: 'text-slate-500 bg-slate-50 border-slate-200' },
-  open_structure: { label: 'Easy mode', Icon: Eye, tone: 'text-emerald-600 bg-emerald-50 border-emerald-200' },
-  open_expert: { label: 'Expert mode', Icon: Microscope, tone: 'text-violet-600 bg-violet-50 border-violet-200' },
-  inspect_ligand: { label: 'Ligand', Icon: FlaskConical, tone: 'text-amber-600 bg-amber-50 border-amber-200' },
-  view_variants: { label: 'Variants', Icon: Dna, tone: 'text-rose-600 bg-rose-50 border-rose-200' },
-  clarify: { label: 'Clarify', Icon: HelpCircle, tone: 'text-blue-600 bg-blue-50 border-blue-200' },
+// What kind of offer a card is: a neutral tag (an icon and a mono-caps label), no tint.
+const ACTION_META: Record<ActionKind, { label: string; Icon: typeof LayoutGrid }> = {
+  open_catalogue: { label: 'Browse', Icon: LayoutGrid },
+  open_structure: { label: 'Easy mode', Icon: Eye },
+  open_expert: { label: 'Expert mode', Icon: Microscope },
+  inspect_ligand: { label: 'Ligand', Icon: FlaskConical },
+  view_variants: { label: 'Variants', Icon: Dna },
+  clarify: { label: 'Clarify', Icon: HelpCircle },
 };
 
 // Defensive dedup: the backend already collapses true duplicates and assigns a
@@ -201,22 +202,24 @@ export function AssistantResultsPanel({ response, onDismiss, embedded = false, h
     <div
       className={`
         relative w-full ${embedded ? '' : 'max-w-[1400px] mx-auto px-6'}
-        transition-all duration-200 ease-out
-        ${visible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'}
+        transition-opacity duration-200 ease-out
+        ${visible ? 'opacity-100' : 'opacity-0'}
       `}
     >
-      <div className="rounded-xl border border-slate-200/80 bg-white/95 shadow-sm overflow-hidden">
+      {/* Embedded, the host's pane is the box; standing alone, this is a card. */}
+      <div className={embedded ? '' : 'hb-card'}>
         {/* Header: answer + table + dismiss */}
-        <div className="px-4 py-3 flex items-start gap-3 border-b border-slate-100">
+        <div className={`flex items-start gap-3 ${embedded ? 'pb-4' : 'px-4 py-3'}`}>
           <div className="flex-1 min-w-0">
             {answerMarkdown ? (
-              <AssistantAnswer markdown={answerMarkdown} renderText={renderText} />
+              <AssistantAnswer markdown={answerMarkdown} renderText={renderText} className="text-[13.5px] leading-[1.55]" />
             ) : (
-              <p className="text-[11px] text-slate-400 uppercase tracking-wider">
+              <p className="hb-label">
                 {isClarifyOnly ? 'Clarification' : `${cards.length} suggestion${cards.length === 1 ? '' : 's'}`}
               </p>
             )}
             {table && <AssistantTable table={table} className="mt-2" />}
+            <AssistantModelBadge meta={response.meta} className="block mt-1.5" />
 
             {/* Quick hover targets: named entities we can show on the demo
                 (chains/ligands). Residues are inline in the prose above. */}
@@ -227,14 +230,14 @@ export function AssistantResultsPanel({ response, onDismiss, embedded = false, h
                   return (
                     <span
                       key={i}
-                      className={`group inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium cursor-pointer transition-all hover:shadow-sm hover:scale-[1.02] ${toneFor(e)}`}
+                      className="hb-tag hb-tag-pick"
                       onMouseEnter={() => applyHighlight(instance, e, true)}
                       onMouseLeave={() => applyHighlight(instance, e, false)}
                       onClick={() => applyFocus(instance, e)}
                       title="Hover to highlight in the 3D viewer, click to focus"
                     >
-                      <meta.Icon size={9} />
-                      <span className="font-mono">{labelFor(e)}</span>
+                      <meta.Icon size={9} strokeWidth={1.5} />
+                      <span>{labelFor(e)}</span>
                     </span>
                   );
                 })}
@@ -242,21 +245,22 @@ export function AssistantResultsPanel({ response, onDismiss, embedded = false, h
             )}
           </div>
           {!hideDismiss && (
-            <button
-              onClick={onDismiss}
-              className="flex-shrink-0 p-1 rounded text-slate-300 hover:text-slate-600 hover:bg-slate-100 transition-colors"
-              aria-label="Dismiss results"
-            >
-              <X size={14} />
+            <button onClick={onDismiss} className="hb-icon-btn" aria-label="Dismiss results">
+              <X size={13} strokeWidth={1.5} />
             </button>
           )}
         </div>
 
         {/* Body: offers */}
         {isClarifyOnly && onlyCard?.question ? (
-          <p className="text-[13px] text-slate-600 italic px-4 py-3">{onlyCard.question}</p>
+          <p className={`text-[13px] text-hb-ink-2 italic border-t border-hb-line ${embedded ? 'pt-3' : 'px-4 py-3'}`}>{onlyCard.question}</p>
         ) : hasOffers ? (
-          <div className="p-3 space-y-2">
+          <div className={`border-t border-hb-line ${embedded ? 'pt-3' : 'px-4 py-3'}`}>
+            <div className="hb-sec-head mb-2">
+              <span className="hb-sec-title">Suggestions</span>
+              <span className="hb-sec-rule" />
+              <span className="hb-sec-meta">{suggested.length + cards.length}</span>
+            </div>
             {/* Demo-viewer offers (act on the structure beside the chat) */}
             {suggested.map((s, i) => {
               const step = humanizeViewerAction(s.action);
@@ -266,7 +270,7 @@ export function AssistantResultsPanel({ response, onDismiss, embedded = false, h
                   title={s.label}
                   steps={[{ icon: step.icon, label: step.label, detail: step.detail }]}
                   cta="Show in viewer"
-                  tag={{ label: 'This demo', tone: 'text-sky-600 bg-sky-50 border-sky-200', Icon: Sparkles }}
+                  tag={{ label: 'This demo', Icon: Sparkles }}
                   onRun={() => runSuggestedAction(s.action)}
                 />
               );
@@ -300,7 +304,7 @@ export function AssistantResultsPanel({ response, onDismiss, embedded = false, h
         ) : null}
 
         {actionNote && (
-          <p className="px-4 py-2 text-[11px] text-amber-600 bg-amber-50/60 border-t border-amber-100">
+          <p className={`hb-note border-t border-hb-line ${embedded ? 'pt-2 mt-2' : 'px-4 py-2'}`}>
             {actionNote}
           </p>
         )}
@@ -325,9 +329,9 @@ function buildCardSteps(card: ActionCard): PlanStep[] {
   return steps;
 }
 
-function cardTag(action: ActionKind): { label: string; tone: string; Icon: typeof LayoutGrid } {
+function cardTag(action: ActionKind): { label: string; Icon: typeof LayoutGrid } {
   const meta = ACTION_META[action] ?? ACTION_META.open_catalogue;
-  return { label: meta.label, tone: meta.tone, Icon: meta.Icon };
+  return { label: meta.label, Icon: meta.Icon };
 }
 
 function cardThumbnail(card: ActionCard): string | undefined {
@@ -372,60 +376,58 @@ export function CardChip({
       disabled={!isClickable}
       title={reason}
       className={`
-        group relative ${featured ? 'min-w-[280px]' : 'min-w-[240px]'} max-w-[360px] flex-1 text-left rounded-lg border overflow-hidden transition-all
+        group relative ${featured ? 'min-w-[280px]' : 'min-w-[240px]'} max-w-[360px] flex-1 text-left rounded-[2px] border bg-hb-page overflow-hidden transition-colors
         ${isClickable
-          ? `${featured ? 'border-slate-300 shadow-sm' : 'border-slate-200'} bg-white hover:border-slate-400 hover:shadow-md cursor-pointer`
-          : 'border-slate-100 bg-slate-50 opacity-60 cursor-not-allowed'
+          ? `${featured ? 'border-hb-btn-line' : 'border-hb-field-line'} hover:border-hb-field-hover cursor-pointer`
+          : 'border-hb-line opacity-55 cursor-not-allowed'
         }
       `}
     >
       <div className="flex">
-        {/* Left rail: thumbnail OR family stripe OR icon block */}
+        {/* Left: a thumbnail plate, or a family stripe, or the kind's icon */}
         {hasThumb && card.rcsb_id ? (
-          <div className="relative flex-shrink-0 w-20 h-20 bg-gradient-to-br from-slate-50 to-slate-100 overflow-hidden">
+          <div className="relative flex-shrink-0 w-[72px] self-stretch border-r border-hb-line bg-hb-cap overflow-hidden">
             <img
               src={`${API_BASE_URL}/structures/${card.rcsb_id}/thumbnail`}
               alt={card.rcsb_id}
-              className="w-full h-full object-cover"
+              className="w-full h-full object-contain"
               onError={(e) => {
                 const target = e.target as HTMLImageElement;
                 target.style.display = 'none';
               }}
             />
-            <div className="absolute bottom-0 inset-x-0 bg-black/65 text-white text-[8px] font-mono font-bold px-1 py-px text-center tracking-wider">
-              {card.rcsb_id}
-            </div>
           </div>
         ) : familyHex ? (
           <div
-            className="flex-shrink-0 w-1.5"
+            className="flex-shrink-0 w-[3px]"
             style={{ backgroundColor: familyHex }}
             aria-hidden
           />
         ) : (
-          <div className={`flex-shrink-0 w-10 flex items-center justify-center ${meta.tone} border-r border-current/10`}>
-            <meta.Icon size={14} />
+          <div className="flex-shrink-0 w-9 flex items-center justify-center text-hb-icon border-r border-hb-line">
+            <meta.Icon size={14} strokeWidth={1.5} />
           </div>
         )}
 
         {/* Right: content */}
         <div className="flex-1 min-w-0 px-2.5 py-1.5 flex flex-col gap-0.5">
-          <div className="flex items-center gap-1 min-w-0">
-            <span className={`inline-flex items-center gap-0.5 px-1 py-px text-[8px] uppercase tracking-wider font-medium rounded border flex-shrink-0 ${meta.tone}`}>
-              <meta.Icon size={8} />
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="hb-tag">
+              <meta.Icon size={8} strokeWidth={1.5} />
               {meta.label}
             </span>
+            {hasThumb && card.rcsb_id && <span className="hb-pdb" style={{ fontSize: 10 }}>{card.rcsb_id}</span>}
             {!ok && reason && (
-              <span className="text-[8px] text-amber-500 italic truncate" title={reason}>
+              <span className="hb-unit italic truncate" title={reason}>
                 {reason}
               </span>
             )}
           </div>
-          <div className={`${featured ? 'text-[12px] font-semibold' : 'text-[12px] font-medium'} text-slate-800 leading-snug line-clamp-1`}>
+          <div className={`text-[12px] ${featured ? 'font-semibold' : 'font-medium'} text-hb-ink-1 leading-snug line-clamp-1 transition-colors ${isClickable ? 'group-hover:text-hb-head-accent' : ''}`}>
             {card.label}
           </div>
           {(card.description || card.action === 'open_catalogue') && (
-            <div className="text-[10px] text-slate-500 leading-snug flex items-baseline gap-1.5 flex-wrap min-w-0">
+            <div className="text-[10.5px] text-hb-ink-3 leading-snug flex items-baseline gap-1.5 flex-wrap min-w-0">
               {card.action === 'open_catalogue' && card.query_ref && (
                 <CatalogueCount queryRef={card.query_ref} queries={queries} />
               )}
@@ -463,19 +465,19 @@ function CatalogueCount({ queryRef, queries }: { queryRef: string; queries: Quer
   });
 
   if (apiArg === null) return null;
-  if (isError) return <span className="text-[10px] text-slate-300">—</span>;
-  if (isFetching && !data) return <span className="text-[10px] text-slate-300">…</span>;
+  if (isError) return <span className="hb-val" style={{ color: 'var(--hb-ink-4)' }}>—</span>;
+  if (isFetching && !data) return <span className="hb-val" style={{ color: 'var(--hb-ink-4)' }}>…</span>;
   const n = data?.total_count ?? 0;
   if (n === 0) {
     return (
-      <span className="text-[10px] font-mono text-slate-400 italic">
+      <span className="hb-val" style={{ color: 'var(--hb-ink-4)' }}>
         no matches
       </span>
     );
   }
   return (
-    <span className="text-[10px] font-mono text-slate-700 font-medium">
-      {n.toLocaleString()} {n === 1 ? 'structure' : 'structures'}
+    <span className="hb-val">
+      {n.toLocaleString()} <span style={{ color: 'var(--hb-ink-3)' }}>{n === 1 ? 'structure' : 'structures'}</span>
     </span>
   );
 }

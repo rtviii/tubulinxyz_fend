@@ -46,8 +46,8 @@ export function ExampleQueries({ examples, className, onPick, variant = 'default
   const subtle = variant === 'subtle';
 
   return (
-    <div className={`flex flex-wrap items-center gap-1.5 text-[10px] ${className ?? ''}`}>
-      <span className="text-slate-400 uppercase tracking-wider font-medium">Try:</span>
+    <div className={`flex flex-wrap items-center gap-1.5 ${className ?? ''}`}>
+      <span className="hb-label mr-1">Try</span>
       {examples.map((ex, i) => {
         const isBusy = busyIdx === i;
         const isDimmed = busyIdx !== null && !isBusy;
@@ -58,12 +58,12 @@ export function ExampleQueries({ examples, className, onPick, variant = 'default
             disabled={busyIdx !== null}
             onClick={() => run(ex, i)}
             className={`
-              px-2 py-0.5 rounded-full border transition-colors
+              px-2 py-[3px] rounded-[2px] border bg-transparent text-[11.5px] leading-[1.3] transition-colors
               ${isBusy
-                ? 'bg-slate-100 text-slate-500 border-slate-300 cursor-wait'
+                ? 'text-hb-ink-3 border-hb-field-hover cursor-wait'
                 : subtle
-                  ? 'bg-slate-50 text-slate-500 border-slate-100 hover:bg-slate-100 hover:text-slate-700 cursor-pointer'
-                  : 'bg-white text-slate-600 border-slate-200 hover:border-slate-400 hover:bg-slate-50 cursor-pointer'
+                  ? 'text-hb-ink-3 border-hb-line hover:border-hb-field-hover hover:text-hb-ink-1 cursor-pointer'
+                  : 'text-hb-ink-2 border-hb-field-line hover:border-hb-field-hover hover:text-hb-ink-1 cursor-pointer'
               }
               ${isDimmed ? 'opacity-40' : ''}
             `}

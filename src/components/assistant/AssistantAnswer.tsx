@@ -26,10 +26,10 @@ function renderInline(text: string, keyPrefix: string, renderText?: RenderText):
   return tokens.filter(Boolean).map((tok, i) => {
     const key = `${keyPrefix}-${i}`;
     if (tok.startsWith('**') && tok.endsWith('**')) {
-      return <strong key={key} className="font-semibold text-slate-800">{tok.slice(2, -2)}</strong>;
+      return <strong key={key} className="font-semibold text-hb-ink-1">{tok.slice(2, -2)}</strong>;
     }
     if (tok.startsWith('`') && tok.endsWith('`')) {
-      return <code key={key} className="font-mono text-[11px] bg-slate-100 rounded px-1 py-px">{tok.slice(1, -1)}</code>;
+      return <code key={key} className="font-mono text-[0.92em] text-hb-ink-1 border border-hb-line rounded-[2px] px-1 py-px">{tok.slice(1, -1)}</code>;
     }
     if (renderText) return <Fragment key={key}>{renderText(tok, key)}</Fragment>;
     return <Fragment key={key}>{tok}</Fragment>;
@@ -66,10 +66,11 @@ function parsePipeTable(lines: string[], i: number): { table: AssistantTableData
 
 export function AssistantAnswer({
   markdown,
-  className = '',
+  className,
   renderText,
 }: {
   markdown: string;
+  /** Sets the size and leading of the prose; the dense panels' 12px when omitted. */
   className?: string;
   renderText?: RenderText;
 }) {
@@ -81,7 +82,7 @@ export function AssistantAnswer({
   const flushPara = () => {
     if (para.length) {
       blocks.push(
-        <p key={`p-${blocks.length}`} className="leading-snug">
+        <p key={`p-${blocks.length}`}>
           {renderInline(para.join(' '), `p${blocks.length}`, renderText)}
         </p>,
       );
@@ -126,8 +127,8 @@ export function AssistantAnswer({
           key={`h-${blocks.length}`}
           className={
             level <= 2
-              ? 'font-semibold text-slate-800 text-[12.5px] mt-1 first:mt-0'
-              : 'font-semibold text-slate-700 mt-0.5'
+              ? 'font-semibold text-hb-ink-1 text-[1.04em] mt-1 first:mt-0'
+              : 'font-semibold text-hb-ink-2 mt-0.5'
           }
         >
           {renderInline(heading[2], `h${blocks.length}`, renderText)}
@@ -151,5 +152,5 @@ export function AssistantAnswer({
   flushPara();
   flushBullets();
 
-  return <div className={`text-[12px] text-slate-700 space-y-1.5 ${className}`}>{blocks}</div>;
+  return <div className={`text-hb-ink-2 space-y-1.5 ${className ?? 'text-[12px] leading-snug'}`}>{blocks}</div>;
 }

@@ -23,11 +23,6 @@ export interface InlineEntity {
   tone: InlineEntityTone;
 }
 
-const TONE_CLASS: Record<InlineEntityTone, string> = {
-  structure: 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100',
-  ligand: 'text-amber-700 bg-amber-50 border-amber-200 hover:bg-amber-100',
-  family: 'text-rose-700 bg-rose-50 border-rose-200 hover:bg-rose-100',
-};
 
 export interface PillifiedTextProps {
   text: string;
@@ -46,8 +41,9 @@ export function PillifiedText({
 }: PillifiedTextProps) {
   const router = useRouter();
   const tokens = useMemo(() => tokenize(text, entities), [text, entities]);
-  const pillClass = (tone: InlineEntityTone) =>
-    `inline-flex items-baseline px-1 py-0 mx-0.5 rounded border text-[10px] font-mono font-semibold align-baseline ${TONE_CLASS[tone]}`;
+  // An entity in running text is set in mono and the head ink; the tone is kept on the data
+  // (callers build it) but no longer tints the text.
+  const pillClass = 'font-mono font-semibold text-[0.94em] text-hb-ink-1';
 
   return (
     <span className={className}>
@@ -55,7 +51,7 @@ export function PillifiedText({
         if (!t.entity) return <span key={i}>{t.text}</span>;
         if (!interactive) {
           return (
-            <span key={i} className={pillClass(t.entity.tone)}>
+            <span key={i} className={pillClass}>
               {t.text}
             </span>
           );
@@ -68,7 +64,7 @@ export function PillifiedText({
               ev.stopPropagation();
               router.push(t.entity!.href);
             }}
-            className={`${pillClass(t.entity.tone)} transition-colors hover:brightness-95 cursor-pointer`}
+            className={`${pillClass} border-b border-dotted border-hb-accent hover:text-hb-head-accent transition-colors cursor-pointer`}
           >
             {t.text}
           </button>

@@ -21,6 +21,7 @@ import type { AssistantSuggestedAction, AssistantViewerActionCall } from './type
 import { asAssistantTable } from './types';
 import { CardChip } from './AssistantResultsPanel';
 import { AssistantAnswer } from './AssistantAnswer';
+import { AssistantModelBadge, type AssistantRunMeta } from '@/lib/assistantModel';
 import { AssistantTable } from './AssistantTable';
 import { cardToHref } from './globalCommandDispatcher';
 import {
@@ -33,6 +34,7 @@ import {
 } from './entityHighlight';
 import { useAppDispatch } from '@/store/store';
 import { setAssistantHandoff } from '@/store/slices/assistantHandoffSlice';
+import { setArrivalActions } from '@/store/slices/arrivalActionsSlice';
 
 export interface ViewerAssistantPanelProps {
   entities: EntityRef[];
@@ -43,7 +45,7 @@ export interface ViewerAssistantPanelProps {
   navCard?: ActionCard | null;
   // Grounded textual answer (AssistantResult kind='answer'). Rendered as a
   // markdown block above the pills/cards.
-  answer?: { markdown: string; data?: Record<string, unknown> | null } | null;
+  answer?: { markdown: string; data?: Record<string, unknown> | null; meta?: AssistantRunMeta } | null;
   // Routing cards (AssistantResult kind='cards' or attached to an answer).
   cards?: ActionCard[];
   // Query specs the cards reference by query_ref (drives full catalogue filters).
@@ -51,11 +53,14 @@ export interface ViewerAssistantPanelProps {
   // Viewer actions offered as clickable chips; clicking runs onRunAction.
   suggestedActions?: AssistantSuggestedAction[];
   onRunAction?: (action: AssistantViewerActionCall) => void | Promise<void>;
+  // Lets the page apply a card itself (a card that targets the loaded
+  // structure). Returns true when it did, and the panel then does not navigate.
+  onCardHere?: (card: ActionCard) => boolean;
   instance: MolstarInstance | null;
   onDismiss: () => void;
 }
 
-export function ViewerAssistantPanel({ entities, summary, navCard, answer, cards, queries, suggestedActions, onRunAction, instance, onDismiss }: ViewerAssistantPanelProps) {
+export function ViewerAssistantPanel({ entities, summary, navCard, answer, cards, queries, suggestedActions, onRunAction, onCardHere, instance, onDismiss }: ViewerAssistantPanelProps) {
   const router = useRouter();
   const dispatch = useAppDispatch();
 
@@ -85,8 +90,20 @@ export function ViewerAssistantPanel({ entities, summary, navCard, answer, cards
   };
 
   const handleNavClick = (card: ActionCard) => {
+    // A card for the structure that is already open is applied in place: the
+    // page reads its URL once at mount, so a push to the same structure with a
+    // different mode would change nothing.
+    if (onCardHere?.(card)) return;
     const { href } = cardToHref(card, queries ?? []);
     if (href && href !== '#') {
+      // Stash what the card paints on arrival (tracks, pocket focus); the
+      // destination page replays it once its view has settled.
+      if (card.arrival_actions?.length) {
+        dispatch(setArrivalActions({
+          rcsbId: card.rcsb_id ?? null,
+          actions: card.arrival_actions as unknown as AssistantViewerActionCall[],
+        }));
+      }
       // No captured prompt here (the in-page input lives upstream), but carry
       // whatever exchange the answer produced so the destination panel can show
       // the actions taken + data used.
@@ -104,29 +121,30 @@ export function ViewerAssistantPanel({ entities, summary, navCard, answer, cards
 
   return (
     <div className="w-[320px] max-w-[calc(100vw-1.5rem)] pointer-events-auto">
-      <div className="rounded-xl border border-slate-200/80 bg-white/95 backdrop-blur-sm shadow-lg overflow-hidden">
+      <div className="hb-pop overflow-hidden flex flex-col max-h-[70vh]">
         {/* Header: unified with the handoff panel (Sparkles + label + dismiss).
             No "N items" count — it was meaningless when the answer has no pills. */}
-        <div className="px-3 py-1.5 flex items-center gap-1.5 border-b border-slate-100">
-          <Sparkles size={11} className="text-violet-500" />
-          <span className="flex-1 text-[9px] font-semibold uppercase tracking-wider text-slate-400">Assistant</span>
+        <div className="pl-[11px] pr-1.5 py-1 flex items-center gap-1.5 border-b border-hb-line flex-shrink-0">
+          <Sparkles size={11} className="text-hb-accent" />
+          <span className="hb-sec-title flex-1">Assistant</span>
+          <AssistantModelBadge meta={answer?.meta} />
           <button
             onClick={handleDismiss}
-            className="flex-shrink-0 p-0.5 rounded text-slate-300 hover:text-slate-600 hover:bg-slate-100 transition-colors"
+            className="hb-icon-btn"
             aria-label="Dismiss panel"
           >
             <X size={12} />
           </button>
         </div>
         {summary && (
-          <p className="px-3 pt-2 text-[11px] text-slate-600 leading-snug">{summary}</p>
+          <p className="px-[11px] pt-2 text-[11px] text-hb-ink-2 leading-[1.45]">{summary}</p>
         )}
 
         {/* Grounded textual answer (+ optional structured table from data.table) */}
         {answer && (() => {
           const table = asAssistantTable((answer.data as Record<string, unknown> | null)?.table);
           return (
-            <div className="px-3 py-2 border-b border-slate-100 space-y-2">
+            <div className="px-[11px] py-2 space-y-2 overflow-y-auto min-h-0">
               {answer.markdown && <AssistantAnswer markdown={answer.markdown} />}
               {table && <AssistantTable table={table} />}
             </div>
@@ -135,16 +153,15 @@ export function ViewerAssistantPanel({ entities, summary, navCard, answer, cards
 
         {/* Suggested actions — clickable chips that visualize the answer's data */}
         {chips.length > 0 && (
-          <div className="px-2 py-2 flex flex-wrap gap-1.5 border-b border-slate-100">
+          <div className="px-[11px] pb-2 flex flex-wrap gap-1">
             {chips.map((s, i) => (
               <button
                 key={i}
                 type="button"
                 onClick={() => onRunAction?.(s.action)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-violet-200 bg-violet-50 text-violet-700 text-[11px] font-medium hover:bg-violet-100 hover:border-violet-300 transition-colors"
+                className="hb-tag hb-tag-pick"
                 title="Visualize this in the viewer / MSA"
               >
-                <Sparkles size={11} />
                 {s.label}
               </button>
             ))}
@@ -153,7 +170,7 @@ export function ViewerAssistantPanel({ entities, summary, navCard, answer, cards
 
         {/* Navigation card (when LLM emitted EmitNavigationCard instead of actions) */}
         {navCard && (
-          <div className="p-2">
+          <div className="px-[11px] pb-2">
             <CardChip
               card={navCard}
               queries={[]}
@@ -165,7 +182,7 @@ export function ViewerAssistantPanel({ entities, summary, navCard, answer, cards
 
         {/* Routing cards (kind='cards', or cards attached to an answer) */}
         {cardList.length > 0 && (
-          <div className="p-2 flex flex-col gap-1.5">
+          <div className="px-[11px] pb-2 flex flex-col gap-1.5">
             {cardList.map((card, i) => (
               <CardChip
                 key={i}
@@ -180,7 +197,7 @@ export function ViewerAssistantPanel({ entities, summary, navCard, answer, cards
 
         {/* Pills */}
         {pills.length > 0 && (
-          <div className="p-2 flex flex-wrap gap-1.5">
+          <div className="px-[11px] pb-2 flex flex-wrap gap-1">
             {pills.map((e, i) => (
               <EntityPill
                 key={`${e.kind}-${i}`}
@@ -221,29 +238,26 @@ function EntityPill({
 
   return (
     <div
-      className={`
-        group inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium transition-all
-        ${meta.tone}
-        ${interactive ? 'cursor-pointer hover:shadow-sm hover:scale-[1.02]' : 'cursor-default opacity-80'}
-        ${hoveredFrom3D ? 'ring-2 ring-offset-1 ring-current scale-[1.04]' : ''}
-      `}
+      className={`hb-tag ${interactive ? 'hb-tag-pick' : ''}`}
+      data-on={hoveredFrom3D ? '' : undefined}
+      style={interactive ? undefined : { opacity: 0.75 }}
       onMouseEnter={() => interactive && applyHighlight(instance, entity, true)}
       onMouseLeave={() => interactive && applyHighlight(instance, entity, false)}
       onClick={() => interactive && applyFocus(instance, entity)}
       title={interactive ? 'Click to focus, hover to highlight' : meta.label}
     >
-      <meta.Icon size={9} />
-      <span className="font-mono">{label}</span>
+      <meta.Icon size={9} strokeWidth={1.5} />
+      <span>{label}</span>
       <button
         type="button"
         onClick={(ev) => {
           ev.stopPropagation();
           onRemove();
         }}
-        className="ml-0.5 text-current opacity-40 hover:opacity-100 transition-opacity"
+        className="x"
         aria-label="Remove"
       >
-        <X size={9} />
+        <X size={9} strokeWidth={1.5} />
       </button>
     </div>
   );

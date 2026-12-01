@@ -53,6 +53,12 @@ export interface AssistantTargetValue {
   handle: (text: string, signal: AbortSignal) => Promise<AssistantHandlerResult>;
   // Placeholder text to show in the pill. Optional.
   placeholder?: string;
+  // Undo for the last view change, when the page supports it. The pill shows
+  // an undo control while `available` is true; `run` needs no model call.
+  undo?: {
+    available: boolean;
+    run: () => Promise<AssistantHandlerResult>;
+  };
 }
 
 const AssistantTargetContext = createContext<AssistantTargetValue | null>(null);

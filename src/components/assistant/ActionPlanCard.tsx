@@ -7,6 +7,10 @@
 // ("open expert mode → align bovine → focus the taxol site"). Multiple offers
 // stack vertically. The whole card is the click target (steps are descriptive,
 // not interactive), dimmed + non-clickable when `disabled`.
+//
+// Harbor form: an offer draws no box of its own. Offers in a list are told
+// apart by a hairline above each (the host adds none); hover moves the title
+// and the call-to-action to the accent ink.
 
 import type { ReactNode } from 'react';
 import { ArrowRight, type LucideIcon } from 'lucide-react';
@@ -16,7 +20,7 @@ export interface PlanStep {
   icon: LucideIcon;
   label: string;
   detail?: string;
-  tone?: string; // optional tailwind text color for the icon, e.g. 'text-emerald-500'
+  tone?: string; // kept for callers that set it; the icon is drawn in the muted ink regardless
 }
 
 export interface ActionPlanCardProps {
@@ -29,8 +33,9 @@ export interface ActionPlanCardProps {
   onRun: () => void;
   // Structure thumbnail shown at a real, legible size (not the old 20px corner).
   thumbnailRcsbId?: string;
-  // Small uppercase tag + its tone, e.g. { label: 'Expert mode', tone: '...' }.
-  tag?: { label: string; tone: string; Icon?: LucideIcon };
+  // Small uppercase tag, e.g. { label: 'Expert mode' }. `tone` is accepted and ignored:
+  // tags are neutral capsules now.
+  tag?: { label: string; tone?: string; Icon?: LucideIcon };
   // Optional extra content under the steps (e.g. a live catalogue count).
   extra?: ReactNode;
 }
@@ -56,60 +61,54 @@ export function ActionPlanCard({
       disabled={disabled}
       title={disabled ? reason : undefined}
       className={`
-        group w-full text-left rounded-xl border bg-white overflow-hidden transition-all
-        ${disabled
-          ? 'border-slate-100 opacity-60 cursor-not-allowed'
-          : 'border-slate-200 hover:border-slate-400 hover:shadow-md cursor-pointer'
-        }
+        group w-full text-left bg-transparent border-t border-hb-line py-3 first:border-t-0 first:pt-0
+        ${disabled ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer'}
       `}
     >
-      <div className="p-3 flex gap-3">
+      <div className="flex gap-3">
         {thumbnailRcsbId && (
-          <div className="relative flex-shrink-0 w-16 h-16 rounded-lg bg-gradient-to-br from-slate-50 to-slate-100 overflow-hidden border border-slate-200/70">
+          <div className="hb-plate flex-shrink-0 w-[84px] self-start">
             <img
               src={`${API_BASE_URL}/structures/${thumbnailRcsbId}/thumbnail`}
               alt={thumbnailRcsbId}
-              className="w-full h-full object-cover"
               onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
             />
-            <div className="absolute bottom-0 inset-x-0 bg-black/65 text-white text-[8px] font-mono font-bold px-1 py-px text-center tracking-wider">
-              {thumbnailRcsbId}
-            </div>
           </div>
         )}
 
         <div className="flex-1 min-w-0">
           {/* Header: tag + title + subtitle (no clamp — wraps freely) */}
-          <div className="flex items-center gap-1.5 mb-0.5">
-            {tag && (
-              <span className={`inline-flex items-center gap-0.5 px-1 py-px text-[8px] uppercase tracking-wider font-medium rounded border flex-shrink-0 ${tag.tone}`}>
-                {tag.Icon && <tag.Icon size={8} />}
-                {tag.label}
-              </span>
-            )}
-            {disabled && reason && (
-              <span className="text-[9px] text-amber-500 italic truncate" title={reason}>{reason}</span>
-            )}
-          </div>
-          <div className="text-[13px] font-semibold text-slate-800 leading-snug">{title}</div>
-          {subtitle && <div className="text-[11px] text-slate-500 leading-snug mt-0.5">{subtitle}</div>}
+          {(tag || thumbnailRcsbId || (disabled && reason)) && (
+            <div className="flex items-center gap-1.5 mb-1">
+              {tag && (
+                <span className="hb-tag">
+                  {tag.Icon && <tag.Icon size={9} strokeWidth={1.5} />}
+                  {tag.label}
+                </span>
+              )}
+              {thumbnailRcsbId && <span className="hb-pdb" style={{ fontSize: 10 }}>{thumbnailRcsbId}</span>}
+              {disabled && reason && (
+                <span className="hb-unit italic truncate" title={reason}>{reason}</span>
+              )}
+            </div>
+          )}
+          <div className={`text-[13px] font-semibold text-hb-ink-1 leading-snug transition-colors ${disabled ? '' : 'group-hover:text-hb-head-accent'}`}>{title}</div>
+          {subtitle && <div className="text-[11.5px] text-hb-ink-3 leading-snug mt-0.5">{subtitle}</div>}
 
           {/* Steps — the visible chain */}
           {steps.length > 0 && (
             <ul className="mt-2 space-y-1">
               {steps.map((s, i) => (
-                <li key={i} className="flex items-start gap-2 text-[11px] text-slate-600">
-                  <span className="flex-shrink-0 flex items-center gap-1 mt-px">
+                <li key={i} className="flex items-start gap-2 text-[11.5px] text-hb-ink-2">
+                  <span className="flex-shrink-0 flex items-center gap-1.5 mt-[2px] text-hb-ink-4">
                     {multi && (
-                      <span className="inline-grid place-items-center w-3.5 h-3.5 rounded-full bg-slate-100 text-slate-500 text-[8px] font-mono font-semibold">
-                        {i + 1}
-                      </span>
+                      <span className="font-mono text-[9px] tabular-nums w-[9px] text-right">{i + 1}</span>
                     )}
-                    <s.icon size={12} className={s.tone ?? 'text-slate-400'} />
+                    <s.icon size={12} strokeWidth={1.5} />
                   </span>
                   <span className="min-w-0">
-                    <span className="font-medium text-slate-700">{s.label}</span>
-                    {s.detail && <span className="text-slate-400 font-mono"> {s.detail}</span>}
+                    <span>{s.label}</span>
+                    {s.detail && <span className="text-hb-ink-4 font-mono text-[10.5px]"> {s.detail}</span>}
                   </span>
                 </li>
               ))}
@@ -117,16 +116,16 @@ export function ActionPlanCard({
           )}
 
           {extra && <div className="mt-2">{extra}</div>}
+
+          {/* The call to action: a mono-caps line, not a button of its own (the offer is the button). */}
+          {!disabled && (
+            <div className="mt-2 flex items-center gap-1 hb-label transition-colors group-hover:text-hb-head-accent" style={{ fontWeight: 500 }}>
+              {cta}
+              <ArrowRight size={11} strokeWidth={1.5} />
+            </div>
+          )}
         </div>
       </div>
-
-      {/* CTA footer */}
-      {!disabled && (
-        <div className="px-3 py-1.5 border-t border-slate-100 bg-slate-50/60 flex items-center justify-end gap-1 text-[11px] font-medium text-slate-500 group-hover:text-slate-800 transition-colors">
-          {cta}
-          <ArrowRight size={12} className="transition-transform group-hover:translate-x-0.5" />
-        </div>
-      )}
     </button>
   );
 }
