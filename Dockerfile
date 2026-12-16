@@ -17,6 +17,10 @@ COPY package.json yarn.lock ./
 RUN yarn install --ignore-scripts
 
 COPY . .
+# Inlined into the client bundle at build time: where the feedback box sends mail.
+# Empty means the box offers Copy only.
+ARG NEXT_PUBLIC_FEEDBACK_EMAIL=""
+ENV NEXT_PUBLIC_FEEDBACK_EMAIL=$NEXT_PUBLIC_FEEDBACK_EMAIL
 RUN yarn build
 
 FROM node:20 AS runner

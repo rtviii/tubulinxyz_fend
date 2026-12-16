@@ -48,5 +48,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # Repository variable (Settings > Secrets and variables > Actions > Variables).
+          build-args: |
+            NEXT_PUBLIC_FEEDBACK_EMAIL=${{ vars.FEEDBACK_EMAIL }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

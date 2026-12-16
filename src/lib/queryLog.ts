@@ -4,8 +4,10 @@
 // if the real assistant request later fails. Never throws; never blocks the query.
 
 import { API_BASE_URL } from '@/config';
+import { noteQuestion } from './diagnostics';
 
 export function logQuery(source: string, text: string, context?: Record<string, unknown>) {
+  noteQuestion(source, text); // kept in memory for the feedback box
   try {
     fetch(`${API_BASE_URL}/assistant/query-log`, {
       method: 'POST',
