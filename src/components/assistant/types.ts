@@ -18,7 +18,10 @@ export type ViewerAction =
   | { type: 'FocusResidue'; args: { auth_asym_id: string; auth_seq_id: number } }
   | { type: 'FocusResidueRange'; args: { auth_asym_id: string; start: number; end: number } }
   | { type: 'ClearFocus'; args: Record<string, never> }
-  | { type: 'SetChainVisibility'; args: { auth_asym_id: string; visible: boolean } }
+  // `rcsb_id` is set when the chain is a structure on stage that belongs to ANOTHER entry (an
+  // aligned chain, "hide structure 2"); `view` is its number there. Absent: a chain of the
+  // loaded structure, as always.
+  | { type: 'SetChainVisibility'; args: { auth_asym_id: string; visible: boolean; rcsb_id?: string | null; view?: number | null } }
   | { type: 'IsolateChain'; args: { auth_asym_id: string; keep_ligands: boolean } }
   | { type: 'HighlightChain'; args: { auth_asym_id: string } }
   | { type: 'HighlightResidueRange'; args: { auth_asym_id: string; start: number; end: number } }
@@ -30,7 +33,11 @@ export type ViewerAction =
   // Chain-independent MSA aux row, family-scoped, painted from a typed FilterSpec.
   // The dispatcher reads (label, spec, color) and dispatches addTrack with
   // source: 'ai' so the UI can badge it. Auto-resolved by useResolveTracks.
-  | { type: 'AddAnnotationTrack'; args: { label: string; spec: FilterSpec; color: string; description?: string | null } }
+  // `chains` (optional, resolved by the backend from the user's "structure 2") limits the 3D
+  // paint to those chains; without it the track paints every visible chain of its family.
+  // `color_by: 'count'` shades the track by the number of records at each position instead of
+  // painting it in the one `color`.
+  | { type: 'AddAnnotationTrack'; args: { label: string; spec: FilterSpec; color: string; description?: string | null; chains?: StageChainRef[] | null; color_by?: 'count' | null } }
   // Substring-matches against existing track labels (case-insensitive).
   | { type: 'RemoveAnnotationTrack'; args: { label_match: string } }
   // Focus 3D camera + draw binding-site representation for a named ligand on a
@@ -72,13 +79,18 @@ export type ChainReprName = 'cartoon' | 'surface' | 'ball_and_stick' | 'spacefil
 /** Residue sets as the backend resolved them. A target's own colour (set when
  *  the set is coloured by a value, `color_by`) wins over the action's. */
 export interface ResidueSetArgs {
-  targets: Array<{ auth_asym_id: string; auth_seq_ids?: number[]; residue_names?: string[]; color?: string | null }>;
+  // `rcsb_id` is set on a target that is a chain of ANOTHER structure on stage (an aligned
+  // chain); `view` is its number there. Absent: the loaded structure, as always.
+  targets: Array<{ auth_asym_id: string; auth_seq_ids?: number[]; residue_names?: string[]; color?: string | null; rcsb_id?: string | null; view?: number | null }>;
   representation?: ChainReprName;
   color?: string | null;
   color_by?: string | null;
   label?: string | null;
   note?: string | null;
 }
+
+/** One chain of a structure on stage, as the backend names it. */
+export interface StageChainRef { rcsb_id: string; auth_asym_id: string }
 
 export type ViewerActionType = ViewerAction['type'];
 
@@ -181,13 +193,15 @@ export interface AssistantResult {
   entities?: EntityRef[];
   viewer_actions?: AssistantViewerActionCall[];
   suggested_actions?: AssistantSuggestedAction[];
-  dropped_actions?: Array<{ type: string; reason: string }>;
+  // `on` marks an action that was aimed at a numbered structure on stage: its reason is then a
+  // sentence written for the user.
+  dropped_actions?: Array<{ type: string; reason: string; on?: boolean }>;
   // Per-card {ok, reason} keyed by card.id (mirrors GlobalNLResponse.validation).
   // The landing panel keys card dimming on it.
   validation?: Record<string, { ok: boolean; reason?: string }>;
   trace?: AssistantTraceEntry[];
   // Run diagnostics: the model that answered and the total latency.
-  meta?: { model?: string; served_model?: string; total_ms?: number } | null;
+  meta?: AssistantRunMeta;
 }
 
 // ---------------------------------------------------------------------------
@@ -215,3 +229,6 @@ export function asAssistantTable(value: unknown): AssistantTableData | null {
     rows: cleanRows.map((r) => r.map((cell) => (cell == null ? '' : (cell as string | number)))),
   };
 }
+
+/** Run diagnostics the backend attaches to every assistant result. */
+export type AssistantRunMeta = { model?: string; served_model?: string; total_ms?: number } | null;

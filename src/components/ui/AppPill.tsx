@@ -9,7 +9,6 @@ import {
   type AssistantConfirmPayload,
 } from '@/components/assistant/AssistantTargetContext';
 import { logQuery } from '@/lib/queryLog';
-import { AssistantModelToggle } from '@/lib/assistantModel';
 
 /**
  * Shared floating-pill shell used across landing, catalogue, and structure pages.
@@ -333,9 +332,6 @@ export function PillChatInput({
                      ? 'border border-indigo-300 bg-indigo-50/40'
                      : 'border border-slate-200/60 focus:border-indigo-400'}`}
       />
-      {!loading && target.target === 'viewer' && (
-        <AssistantModelToggle className="absolute right-1.5 top-1/2 -translate-y-1/2" />
-      )}
       {!loading && canUndo && (
         <button
           type="button"

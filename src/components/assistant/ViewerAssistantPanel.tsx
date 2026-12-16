@@ -14,14 +14,14 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { X, Sparkles } from 'lucide-react';
+import { X } from 'lucide-react';
 import type { MolstarInstance } from '@/components/molstar/services/MolstarInstance';
 import type { ActionCard, EntityRef, QuerySpec } from './globalTypes';
 import type { AssistantSuggestedAction, AssistantViewerActionCall } from './types';
 import { asAssistantTable } from './types';
 import { CardChip } from './AssistantResultsPanel';
 import { AssistantAnswer } from './AssistantAnswer';
-import { AssistantModelBadge, type AssistantRunMeta } from '@/lib/assistantModel';
+import type { AssistantRunMeta } from './types';
 import { AssistantTable } from './AssistantTable';
 import { cardToHref } from './globalCommandDispatcher';
 import {
@@ -122,22 +122,18 @@ export function ViewerAssistantPanel({ entities, summary, navCard, answer, cards
   return (
     <div className="w-[320px] max-w-[calc(100vw-1.5rem)] pointer-events-auto">
       <div className="hb-pop overflow-hidden flex flex-col max-h-[70vh]">
-        {/* Header: unified with the handoff panel (Sparkles + label + dismiss).
-            No "N items" count — it was meaningless when the answer has no pills. */}
-        <div className="pl-[11px] pr-1.5 py-1 flex items-center gap-1.5 border-b border-hb-line flex-shrink-0">
-          <Sparkles size={11} className="text-hb-accent" />
-          <span className="hb-sec-title flex-1">Assistant</span>
-          <AssistantModelBadge meta={answer?.meta} />
-          <button
-            onClick={handleDismiss}
-            className="hb-icon-btn"
-            aria-label="Dismiss panel"
-          >
-            <X size={12} />
-          </button>
+        {/* Head: the house section head (title, hairline, meta), no icon. */}
+        <div className="pl-[11px] pr-1.5 pt-1.5 pb-1 flex-shrink-0">
+          <div className="hb-sec-head">
+            <span className="hb-sec-title">Answer</span>
+            <span className="hb-sec-rule" />
+            <button onClick={handleDismiss} className="hb-icon-btn" aria-label="Dismiss" title="Dismiss">
+              <X size={12} strokeWidth={1.5} />
+            </button>
+          </div>
         </div>
         {summary && (
-          <p className="px-[11px] pt-2 text-[11px] text-hb-ink-2 leading-[1.45]">{summary}</p>
+          <p className="px-[11px] pt-1 pb-1 text-[11px] text-hb-ink-2 leading-[1.45]">{summary}</p>
         )}
 
         {/* Grounded textual answer (+ optional structured table from data.table) */}

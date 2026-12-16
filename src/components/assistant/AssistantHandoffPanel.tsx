@@ -10,7 +10,7 @@
 // structure. No LLM call — everything is built from the captured response.
 
 import { useEffect, useMemo, useState } from 'react';
-import { Sparkles, Check, X, ChevronRight, Copy } from 'lucide-react';
+import { X, ChevronRight, MessageSquare } from 'lucide-react';
 import { useAppSelector } from '@/store/store';
 import { selectAssistantHandoff } from '@/store/slices/assistantHandoffSlice';
 import { summarizeCardLines } from './cardSummary';
@@ -86,12 +86,12 @@ export function AssistantHandoffPanel({
       <button
         type="button"
         onClick={() => { if (!yieldToLiveResponse) setCollapsed(false); }}
-        title="Show assistant summary"
-        aria-label="Show assistant summary"
-        className="hb-pop hb-icon-btn pointer-events-auto"
-        style={{ width: 24, height: 24, color: 'var(--hb-accent)' }}
+        title="Show what your question did here"
+        aria-label="Show what your question did here"
+        className="hb-pop pointer-events-auto flex items-center justify-center"
+        style={{ width: 26, height: 20, cursor: yieldToLiveResponse ? 'default' : 'pointer' }}
       >
-        <Sparkles size={12} strokeWidth={1.5} />
+        <MessageSquare size={11} strokeWidth={1.5} className="text-hb-accent" />
       </button>
     );
   }
@@ -109,86 +109,63 @@ export function AssistantHandoffPanel({
   return (
     <div className="w-[340px] max-w-[calc(100vw-1.5rem)] pointer-events-auto">
       <div className="hb-pop overflow-hidden">
-        {/* Header */}
-        <div className="pl-[11px] pr-1.5 py-1 flex items-center gap-1.5 border-b border-hb-line">
-          <Sparkles size={11} strokeWidth={1.5} className="text-hb-accent" />
-          <span className="hb-sec-title flex-1">
-            Assistant
-          </span>
-          <button
-            type="button"
-            onClick={() => setCollapsed(true)}
-            className="hb-icon-btn"
-            aria-label="Minimize"
-            title="Minimize"
-          >
-            <X size={12} />
-          </button>
+        {/* Head: the house section head, no icon. */}
+        <div className="pl-[11px] pr-1.5 pt-1.5 pb-1">
+          <div className="hb-sec-head">
+            <span className="hb-sec-title">Applied on arrival</span>
+            <span className="hb-sec-rule" />
+            {actionLines.length > 0 && <span className="hb-sec-meta">{actionLines.length}</span>}
+            <button type="button" onClick={() => setCollapsed(true)} className="hb-icon-btn" aria-label="Minimize" title="Minimize">
+              <X size={12} strokeWidth={1.5} />
+            </button>
+          </div>
         </div>
 
         <div className="max-h-[60vh] overflow-y-auto">
-          {/* The question the user actually typed. */}
+          {/* The question, echoed as it was typed on the prompt line. */}
           {handoff.question && (
-            <div className="px-[11px] pt-2 pb-1.5">
-              <p className="hb-label">You asked</p>
-              <p className="mt-0.5 font-mono text-[11px] text-hb-ink-1 leading-[1.45]">
-                &ldquo;{handoff.question}&rdquo;
-              </p>
-            </div>
+            <p className="px-[11px] pb-1.5 font-mono text-[11px] text-hb-ink-1 leading-[1.45] break-words">
+              {handoff.question}
+            </p>
           )}
 
-          {/* Actions taken. */}
+          {/* What was done here because of it: one plain row each. */}
           {actionLines.length > 0 && (
-            <div className="px-[11px] py-1.5">
-              <p className="hb-label mb-1">
-                What I did
-              </p>
-              <ul className="space-y-1">
-                {actionLines.map((line, i) => (
-                  <li
-                    key={i}
-                    className="flex items-start gap-1.5 text-[11px] text-hb-ink-2 leading-[1.4]"
-                  >
-                    <Check size={11} strokeWidth={1.5} className="flex-shrink-0 mt-[2px] text-hb-ok" />
-                    <span>{line}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <ul className="px-[11px] pb-2">
+              {actionLines.map((line, i) => (
+                <li
+                  key={i}
+                  className="flex items-baseline gap-2 py-[3px] text-[11px] text-hb-ink-2 leading-[1.4] border-t border-hb-row-line first:border-t-0"
+                >
+                  <span className="hb-val" style={{ color: 'var(--hb-ink-4)' }}>{String(i + 1).padStart(2, '0')}</span>
+                  <span className="min-w-0">{line}</span>
+                </li>
+              ))}
+            </ul>
           )}
 
           {/* Raw llm/database exchange as openable JSON. */}
           {exchange && (
             <div className="border-t border-hb-line">
-              <button
-                type="button"
-                onClick={() => setShowJson((v) => !v)}
-                className="hb-label w-full px-[11px] py-1.5 flex items-center gap-1 hover:text-hb-ink-1"
-              >
-                <ChevronRight
-                  size={11}
-                  className={`transition-transform ${showJson ? 'rotate-90' : ''}`}
-                />
-                Data used
-              </button>
+              <div className="flex items-center pr-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowJson((v) => !v)}
+                  className="hb-label flex-1 px-[11px] py-1.5 flex items-center gap-1 hover:text-hb-ink-1"
+                >
+                  <ChevronRight size={11} strokeWidth={1.5} className={`transition-transform ${showJson ? 'rotate-90' : ''}`} />
+                  Data used
+                </button>
+                {showJson && (
+                  <button type="button" onClick={copyJson} className="hb-tag hb-tag-pick" title="Copy the JSON">
+                    {copied ? 'Copied' : 'Copy'}
+                  </button>
+                )}
+              </div>
               {showJson && (
-                <div className="px-[11px] pb-2">
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={copyJson}
-                      className="hb-tag hb-tag-pick absolute top-1 right-1 z-10"
-                      style={{ background: 'var(--hb-page)' }}
-                      title="Copy JSON"
-                    >
-                      <Copy size={9} />
-                      {copied ? 'Copied' : 'Copy'}
-                    </button>
-                    <pre className="max-h-[34vh] overflow-auto border-l border-hb-line pl-2 py-1 text-[10px] leading-snug font-mono text-hb-ink-3 whitespace-pre">
-                      {exchangeText}
-                    </pre>
-                  </div>
-                </div>
+                <pre className="mx-[11px] mb-2 max-h-[34vh] overflow-auto border-l border-hb-line pl-2 py-1 text-[10px] leading-snug font-mono text-hb-ink-3 whitespace-pre">
+                  {exchangeText}
+                </pre>
               )}
             </div>
           )}

@@ -1,13 +1,12 @@
 'use client';
 
-// The assistant's prompt line: an accent `~>` and a borderless mono input, set under a card's
+// The assistant's prompt line: a borderless mono input, set under a card's
 // title line. It is the Harbor form of PillChatInput (components/ui/AppPill.tsx) and talks to the
 // same AssistantTargetProvider: Enter calls the page's `handle(text)`, and what comes back
 // (a summary, a clarification, an error, or changes to confirm) shows in a pop-up under the line.
 //
-// Two things sit at the far end when they apply: Undo, while the page holds an undo point for the
-// last view change (`target.undo`), and on the viewer the model toggle, which renders only when the
-// backend has a second model configured.
+// Undo sits at the far end while the page holds an undo point for the last view change
+// (`target.undo`).
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -15,8 +14,7 @@ import {
   type AssistantConfirmPayload,
 } from '@/components/assistant/AssistantTargetContext';
 import { logQuery } from '@/lib/queryLog';
-import { AssistantModelToggle } from '@/lib/assistantModel';
-import { SectionHead } from './controls';
+import { Busy, SectionHead } from './controls';
 
 type Status =
   | { kind: 'idle' }
@@ -71,7 +69,6 @@ export function PromptLine({
   if (!target) {
     return (
       <div className="hb-prompt">
-        <span className="hb-prompt-glyph" style={{ color: 'var(--hb-ink-4)' }}>~&gt;</span>
         <input disabled placeholder={placeholder ?? 'ask...'} />
         <span className="hb-tag">soon</span>
         {children}
@@ -139,7 +136,6 @@ export function PromptLine({
 
   return (
     <div ref={wrapperRef} className="hb-prompt" data-busy={busy ? '' : undefined}>
-      <span className="hb-prompt-glyph">~&gt;</span>
       <input
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -153,7 +149,7 @@ export function PromptLine({
         disabled={busy}
       />
       {busy ? (
-        <span className="hb-label">{status.kind === 'applying' ? 'applying' : 'thinking'}</span>
+        <Busy label={status.kind === 'applying' ? 'applying' : 'thinking'} />
       ) : (
         <>
           {canUndo && (
@@ -161,7 +157,6 @@ export function PromptLine({
               Undo
             </button>
           )}
-          {target.target === 'viewer' && <AssistantModelToggle />}
           <span className="hb-tag" title="Press Enter to ask">Enter</span>
         </>
       )}

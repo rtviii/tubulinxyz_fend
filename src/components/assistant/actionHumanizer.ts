@@ -40,6 +40,9 @@ export function humanizeViewerAction(call: AssistantViewerActionCall): HumanStep
     case 'HighlightChain':
       return { icon: Layers, label: 'Highlight chain', detail: chain };
     case 'SetChainVisibility':
+      if (num(a.view) !== undefined) {
+        return { icon: a.visible === false ? EyeOff : Eye, label: a.visible === false ? 'Hide structure' : 'Show structure', detail: stageName(a) };
+      }
       return {
         icon: a.visible === false ? EyeOff : Eye,
         label: a.visible === false ? 'Hide chain' : 'Show chain',
@@ -120,6 +123,13 @@ const REPR_LABEL: Record<string, string> = {
   cartoon: 'cartoon', surface: 'surface', ball_and_stick: 'sticks', spacefill: 'spheres',
 };
 
+/** A numbered structure on stage, as "2 (6S8L:B)", or "1" for the reference (its entry is the
+ *  loaded one, so the action does not carry it). */
+function stageName(a: Record<string, unknown>): string {
+  const rcsb = str(a.rcsb_id);
+  return rcsb ? `${num(a.view)} (${rcsb}:${String(a.auth_asym_id)})` : `${num(a.view)} (chain ${String(a.auth_asym_id)})`;
+}
+
 function chainList(v: unknown): string | undefined {
   if (!Array.isArray(v) || v.length === 0) return undefined;
   const ids = v.map(String);
@@ -154,6 +164,7 @@ export function describeAppliedActions(actions: AssistantViewerActionCall[]): st
         return `${what} ${a.visible === false ? 'hidden' : 'shown'}`;
       }
       case 'SetChainVisibility':
+        if (num(a.view) !== undefined) return `Structure ${stageName(a)} ${a.visible === false ? 'hidden' : 'shown'}`;
         return `Chain ${String(a.auth_asym_id)} ${a.visible === false ? 'hidden' : 'shown'}`;
       case 'IsolateChain':
         return `Only chain ${String(a.auth_asym_id)} shown`;

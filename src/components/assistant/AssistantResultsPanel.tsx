@@ -24,7 +24,6 @@ import { cardToHref } from './globalCommandDispatcher';
 import { dispatchViewerActions } from './viewerCommandDispatcher';
 import { PillifiedText, inlineEntitiesFromCard } from './PillifiedText';
 import { AssistantAnswer } from './AssistantAnswer';
-import { AssistantModelBadge } from '@/lib/assistantModel';
 import { AssistantTable } from './AssistantTable';
 import { ActionPlanCard, type PlanStep } from './ActionPlanCard';
 import { EntityHoverText } from './EntityHoverText';
@@ -219,7 +218,6 @@ export function AssistantResultsPanel({ response, onDismiss, embedded = false, h
               </p>
             )}
             {table && <AssistantTable table={table} className="mt-2" />}
-            <AssistantModelBadge meta={response.meta} className="block mt-1.5" />
 
             {/* Quick hover targets: named entities we can show on the demo
                 (chains/ligands). Residues are inline in the prose above. */}

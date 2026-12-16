@@ -15,6 +15,7 @@ import {
   type TrackEntry,
 } from '@/store/slices/annotationTracksSlice';
 import type { ActionReport, ViewerAction, ViewerActionType } from './types';
+import { makeChainKey } from '@/lib/chain_key';
 
 // Extra capabilities the call-site (the structure page) supplies for actions
 // that need more than a MolstarInstance — e.g. AlignChain needs the page's
@@ -98,6 +99,20 @@ function validateAction(action: ViewerAction): string | null {
   return missing.length ? `missing arg(s) for ${action.type}: ${missing.join(', ')}` : null;
 }
 
+/** The aligned structure a resolved target is a chain of, or undefined for the loaded
+ *  structure. An aligned copy wins over the loaded entry: a second chain of the same entry can
+ *  be aligned onto the reference, and then that copy is what is on stage. */
+function alignedTarget(
+  instance: MolstarInstance,
+  t: { auth_asym_id: string; rcsb_id?: string | null },
+): string | undefined {
+  if (!t.rcsb_id) return undefined;
+  const alignedId = instance.findAlignedId(t.rcsb_id, t.auth_asym_id);
+  if (alignedId) return alignedId;
+  if (instance.isLoadedEntry(t.rcsb_id)) return undefined;
+  throw new Error(`${t.rcsb_id.toUpperCase()}:${t.auth_asym_id} is not on stage`);
+}
+
 export async function dispatchViewerActions(
   instance: MolstarInstance,
   actions: ViewerAction[],
@@ -146,9 +161,14 @@ async function dispatchOne(
     case 'ClearFocus':
       instance.clearFocus();
       return;
-    case 'SetChainVisibility':
-      instance.setChainVisibility(a.args.auth_asym_id, a.args.visible);
+    case 'SetChainVisibility': {
+      // A numbered structure on stage that is a chain of another entry: its eye, as the
+      // sequence panel toggles it (the tiled view follows the same flag).
+      const alignedId = alignedTarget(instance, a.args);
+      if (alignedId) instance.setAlignedVisibleById(alignedId, a.args.visible);
+      else instance.setChainVisibility(a.args.auth_asym_id, a.args.visible);
       return;
+    }
     case 'IsolateChain':
       instance.isolateChain(a.args.auth_asym_id, a.args.keep_ligands);
       return;
@@ -183,8 +203,9 @@ async function dispatchOne(
           label: a.args.label,
           family: spec.family,
           filters: spec,
-          paint: { kind: 'flat', color: a.args.color },
+          paint: a.args.color_by === 'count' ? { kind: 'byCount' } : { kind: 'flat', color: a.args.color },
           source: 'ai',
+          chains: a.args.chains?.map(c => makeChainKey(c.rcsb_id, c.auth_asym_id)),
         }),
       );
       return;
@@ -247,12 +268,16 @@ async function dispatchOne(
           a.args.representation ?? 'ball_and_stick',
           t.color ?? a.args.color ?? undefined,
           a.args.label ?? undefined,
+          alignedTarget(instance, t),
         );
       }
       if (drawn === 0) throw new Error(`no residues matched${a.args.label ? ` (${a.args.label})` : ''} in this structure`);
       return;
     }
     case 'IsolateResidues': {
+      if ((a.args.targets ?? []).some(t => alignedTarget(instance, t))) {
+        throw new Error('showing only a residue set works on the reference structure (1) so far, not on an aligned one');
+      }
       const drawn = await instance.isolateResidues(
         (a.args.targets ?? []).map(t => ({
           chainId: t.auth_asym_id, authSeqIds: t.auth_seq_ids, residueNames: t.residue_names, color: t.color ?? undefined,
