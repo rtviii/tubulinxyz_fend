@@ -23,13 +23,18 @@ export interface ChainToFetch {
     rcsbId: string;
     authAsymId: string;
     chainKey: string;
+    /** Fetch the chain's ligand sites and nothing else. A tubulin chain's variants and PTMs are
+     *  the whole family's literature (about 1.4 MB a chain); a structure with dozens of chains
+     *  must not pull that for each one just to list its ligands. */
+    ligandsOnly?: boolean;
 }
 
 export function useMultiChainAnnotations(
     primaryRcsbId: string | null,
     primaryAuthAsymId: string | null,
-    /** Extra chain ids on `primaryRcsbId` to preload (e.g. all polymer chains
-     *  in easy mode, so the ligand pills surface immediately). */
+    /** Extra chain ids on `primaryRcsbId` whose ligand sites to preload (all polymer chains
+     *  in easy mode, so the ligand pills surface immediately). Ligand sites only: a chain
+     *  gets its variants and PTMs when it is the primary chain or has a sequence row. */
     preloadChainIds: string[] = [],
 ) {
     const pdbSequences = useAppSelector(selectPdbSequences);
@@ -38,23 +43,25 @@ export function useMultiChainAnnotations(
         const chains: ChainToFetch[] = [];
         const seen = new Set<string>();
 
-        const add = (rcsb: string, chain: string) => {
+        const add = (rcsb: string, chain: string, ligandsOnly = false) => {
             const key = makeChainKey(rcsb, chain);
             if (seen.has(key)) return;
             seen.add(key);
-            chains.push({ rcsbId: rcsb.toUpperCase(), authAsymId: chain, chainKey: key });
+            chains.push({ rcsbId: rcsb.toUpperCase(), authAsymId: chain, chainKey: key, ligandsOnly });
         };
 
+        // Chains that need everything first, so a preloaded chain that is also one of them
+        // is fetched in full.
         if (primaryRcsbId && primaryAuthAsymId) {
             add(primaryRcsbId, primaryAuthAsymId);
         }
 
-        if (primaryRcsbId) {
-            for (const chainId of preloadChainIds) add(primaryRcsbId, chainId);
-        }
-
         for (const seq of pdbSequences) {
             if (seq.chainRef) add(seq.chainRef.pdbId, seq.chainRef.chainId);
+        }
+
+        if (primaryRcsbId) {
+            for (const chainId of preloadChainIds) add(primaryRcsbId, chainId, true);
         }
 
         return chains;
@@ -68,17 +75,19 @@ export function useMultiChainAnnotations(
     };
 }
 
-export function ChainAnnotationFetcher({ rcsbId, authAsymId, chainKey }: ChainToFetch) {
+export function ChainAnnotationFetcher({ rcsbId, authAsymId, chainKey, ligandsOnly = false }: ChainToFetch) {
     const dispatch = useAppDispatch();
 
     const existingEntry = useAppSelector(state => selectChainEntry(state, chainKey));
     const positionMapping = useAppSelector(state => selectPositionMapping(state, chainKey));
 
-    const shouldSkip = !!existingEntry?.data;
+    // Nothing to do when the chain has what is asked for: anything at all for a ligands-only
+    // fetch, the full set otherwise (an entry that holds ligand sites only is then completed).
+    const shouldSkip = !!existingEntry?.data && (ligandsOnly || !existingEntry.data.ligandsOnly);
 
     const variantsQuery = useGetPolymerAnnotationsQuery(
         { rcsbId, authAsymId },
-        { skip: shouldSkip }
+        { skip: shouldSkip || ligandsOnly }
     );
 
     const ligandsQuery = useGetPolymerLigandNeighborhoodsQuery(
@@ -93,8 +102,8 @@ export function ChainAnnotationFetcher({ rcsbId, authAsymId, chainKey }: ChainTo
     }, [chainKey, variantsQuery.isLoading, ligandsQuery.isLoading, existingEntry?.data, dispatch]);
 
     useEffect(() => {
-        if (!variantsQuery.data || !ligandsQuery.data) return;
-        if (existingEntry?.data) return;
+        if (!ligandsQuery.data || shouldSkip) return;
+        if (!ligandsOnly && !variantsQuery.data) return;
 
         const ligandSites: LigandSite[] = (ligandsQuery.data.neighborhoods ?? []).map(n => ({
             id: `${n.ligand_id}_${n.ligand_auth_asym_id}_${n.ligand_auth_seq_id}`,
@@ -110,7 +119,7 @@ export function ChainAnnotationFetcher({ rcsbId, authAsymId, chainKey }: ChainTo
             authSeqIds: n.residues?.map(r => r.auth_seq_id) ?? [],
         }));
 
-        const variants: Variant[] = (variantsQuery.data.variants ?? [])
+        const variants: Variant[] = (variantsQuery.data?.variants ?? [])
             .filter(v => v.master_index != null)
             .map(v => ({
                 type: (v.type as VariantType) ?? 'substitution',
@@ -129,7 +138,7 @@ export function ChainAnnotationFetcher({ rcsbId, authAsymId, chainKey }: ChainTo
                 utnPosition: v.utn_position ?? null,
             }));
 
-        const modifications: Modification[] = (variantsQuery.data.modifications ?? []).map(m => ({
+        const modifications: Modification[] = (variantsQuery.data?.modifications ?? []).map(m => ({
             masterIndex: m.master_index,
             aminoAcid: m.amino_acid,
             modificationType: m.modification_type,
@@ -148,12 +157,13 @@ export function ChainAnnotationFetcher({ rcsbId, authAsymId, chainKey }: ChainTo
                 ligandSites,
                 variants,
                 modifications,
-                family: variantsQuery.data.family ?? null,
-                taxId: variantsQuery.data.chain_tax_id ?? null,
-                speciesFullName: variantsQuery.data.chain_species_full_name ?? null,
+                family: variantsQuery.data?.family ?? null,
+                taxId: variantsQuery.data?.chain_tax_id ?? null,
+                speciesFullName: variantsQuery.data?.chain_species_full_name ?? null,
+                ligandsOnly: !variantsQuery.data,
             },
         }));
-    }, [chainKey, variantsQuery.data, ligandsQuery.data, positionMapping, existingEntry?.data, dispatch]);
+    }, [chainKey, variantsQuery.data, ligandsQuery.data, positionMapping, shouldSkip, ligandsOnly, dispatch]);
 
     useEffect(() => {
         const error = variantsQuery.error || ligandsQuery.error;

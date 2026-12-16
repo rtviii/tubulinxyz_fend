@@ -59,6 +59,9 @@ export interface ChainAnnotationData {
   family: string | null;
   taxId: number | null;              // this chain's source organism (first src_organism_id)
   speciesFullName: string | null;    // canonical scientific name matching taxId
+  /** True while only the ligand sites were fetched (easy view preloads those for every chain);
+   *  variants, modifications, family and species are then still empty. */
+  ligandsOnly?: boolean;
 }
 
 export interface ChainVisibility {
@@ -147,11 +150,16 @@ export const annotationsSlice = createSlice({
       const { chainKey, data } = action.payload;
       const existing = state.chains[chainKey];
       const hadData = existing?.data != null;
+      // The entry held ligand sites only and is being completed: this is the first time the
+      // chain's species is known, so the species filter is seeded now as on a first load.
+      const completing = !!existing?.data?.ligandsOnly && !data.ligandsOnly;
 
       state.chains[chainKey] = {
         data,
         visibility: hadData && existing?.visibility
-          ? existing.visibility
+          ? (completing
+              ? { ...existing.visibility, includedSpeciesTaxIds: data.taxId != null ? [data.taxId] : [] }
+              : existing.visibility)
           : {
               // All annotations OFF by default — user opts in via the
               // ligand-chip toolbox / aux-row controls.

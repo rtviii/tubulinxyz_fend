@@ -11,6 +11,7 @@ import {
 } from '@/store/slices/annotationsSlice';
 import { resolveModificationColor } from '@/lib/colors/annotationPaletteResolve';
 import { selectModificationOverrides } from '@/store/slices/colorOverridesSlice';
+import { Busy } from '@/components/harbor/controls';
 
 interface Props {
   chainKey: string;
@@ -366,12 +367,11 @@ export function PerChainPtmDropdown({ chainKey }: Props) {
               ))}
             </div>
           ) : (
+            !data || data.ligandsOnly ? <div className="px-[9px] py-2"><Busy label="loading annotations" /></div> :
             <div className="hb-note px-[9px] py-2" style={{ lineHeight: 1.45, whiteSpace: 'normal' }}>
-              {!data
-                ? 'loading annotations'
-                : includedTaxIds.length === 0
+              {includedTaxIds.length === 0
                   ? 'pick a species above (or a group) to surface PTMs'
-                  : `no PTMs reported for ${speciesLabel} in the Morisette dataset; try adjacent species`}
+                  : `no PTMs reported for ${speciesLabel} in the Morrissette dataset; try adjacent species`}
             </div>
           )}
         </div>,
