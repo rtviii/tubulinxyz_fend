@@ -75,6 +75,8 @@ import {
 import { StructureProperties } from 'molstar/lib/mol-model/structure';
 
 import { LabelManager } from '../labels/LabelManager';
+import type { TileBus } from '../tiles/TileBus';
+import type { TileMask, TilePaint, TileSet } from '../tiles/TileViewer';
 import { formatFamilyShort } from '@/lib/formatters';
 
 const ALIGNED_CHAIN_COLOR = Color(0xE57373);
@@ -107,6 +109,9 @@ export interface ShownResidues {
   color?: string;   // "#RRGGBB"; absent = the chain's colour
   label?: string;   // what the set is, in words ("LYS in the TA1 site")
   count?: number;   // residues drawn
+  // Set on a set drawn on an ALIGNED chain: that aligned structure's id. Then
+  // auth_asym_id is the chain's letter in its own entry, not in the primary one.
+  aligned_id?: string;
 }
 
 /** What differs from the default view, as plain data. Sent to the assistant
@@ -122,6 +127,8 @@ export interface AssistantViewState {
 
 interface ViewSnapshot {
   visibility: Record<string, boolean>;
+  /** Aligned structure id to whether its eye was on. */
+  alignedVisible: Record<string, boolean>;
   chainStyles: [string, ChainStyle][];
   shownResidues: ShownResidues[];
   spinning: boolean;
@@ -134,7 +141,7 @@ const UNDO_DEPTH = 20;
 // past this many chains in one change the cheaper gaussian surface is used.
 const CHEAP_SURFACE_ABOVE = 6;
 
-function molstarRepr(r: ChainRepr, cheapSurface: boolean): { type: string; typeParams: Record<string, unknown> } {
+export function molstarRepr(r: ChainRepr, cheapSurface: boolean): { type: string; typeParams: Record<string, unknown> } {
   // ignoreLight keeps every type in the flat, outlined style of the cartoon.
   switch (r) {
     case 'surface':
@@ -210,6 +217,18 @@ export class MolstarInstance {
   // in chainStyles. All of it is dropped when the structure is cleared.
   private chainStyles: Map<string, ChainStyle> = new Map();
   private shownResidues: Map<string, ShownResidues & { ref: string }> = new Map();
+  // The annotation paint now on the primary structure (applyColorscheme), kept so
+  // a residue set drawn afterwards can carry the same paint as its chain.
+  private activeColorings: ResidueColoring[] = [];
+
+  // ── The tiled 3D view (components/molstar/tiles) ──
+  // While it is on, each aligned chain is drawn in a viewer of its own and hidden here; this
+  // viewer keeps the active chain. The bus is what the aligned-chain methods below forward to.
+  tileBus: TileBus | null = null;
+  // The matrix that put each aligned chain onto the active one, so a tile can draw it in this
+  // viewer's frame; and the paint last asked for, to hand to a tile and to restore on the way back.
+  private alignedTransforms = new Map<string, Mat4>();
+  private lastAlignedColorings = new Map<string, ResidueColoring[]>();
   private spinning = false;
   private undoStack: ViewSnapshot[] = [];
   // Chains and ligands that isolateResidues() hid, so resetView() can show them
@@ -440,6 +459,11 @@ private componentLabelText(key: string, component: Component): string {
     authSeqId: number,
     highlight: boolean
   ): void {
+    if (this.tileBus) {
+      if (highlight) this.tileBus.highlightFrom(alignedStructureId, authSeqId, true);
+      else this.tileBus.clearHighlights();
+      return;
+    }
     if (!highlight) { this.viewer.highlightLoci(null); return; }
     const chainState = this.getMonomerChainState(targetChainId);
     const aligned = chainState?.alignedStructures[alignedStructureId];
@@ -467,7 +491,7 @@ private componentLabelText(key: string, component: Component): string {
     alignedStructureId: string
   ): Promise<void> {
     const plugin = this.viewer.ctx;
-    if (!plugin) return;
+    if (!plugin || this.tileBus) return;
 
     const chainState = this.getMonomerChainState(targetChainId);
     const aligned = chainState?.alignedStructures[alignedStructureId];
@@ -498,6 +522,13 @@ private componentLabelText(key: string, component: Component): string {
     alignedStructureId: string,
     colorings: ResidueColoring[]
   ): Promise<void> {
+    this.lastAlignedColorings.set(alignedStructureId, colorings);
+    // Tiled: the chain is drawn in its own viewer and hidden here. Its copy here is left alone
+    // (touching a hidden subtree's paint can un-hide it) and brought up to date on the way back.
+    if (this.tileBus) {
+      this.tileBus.setPaint(alignedStructureId, colorings.map(c => ({ authSeqId: c.authSeqId, color: c.color })));
+      return;
+    }
     const plugin = this.viewer.ctx;
     if (!plugin) return;
 
@@ -649,6 +680,7 @@ private componentLabelText(key: string, component: Component): string {
         console.error(`[${this.id}] Failed to set transparency for ${component.chainId}:`, err);
       }
     }
+    await this.recolorShownResidues();
   }
   /**
    * Apply ghost appearance (very low alpha, muted color) to the active chain's
@@ -975,7 +1007,7 @@ const color = getMolstarGhostColor(family);
     // Show/hide aligned structures per chain
     for (const [otherChainId, chainState] of Object.entries(this.instanceState.monomerChainStates)) {
       for (const aligned of Object.values(chainState.alignedStructures)) {
-        const show = otherChainId === chainId && aligned.visible;
+        const show = otherChainId === chainId && aligned.visible && !this.tileBus;
         this.viewer.setSubtreeVisibility(aligned.parentRef, show);
       }
     }
@@ -1069,7 +1101,7 @@ const color = getMolstarGhostColor(family);
     const newState = this.getMonomerChainState(newChainId);
     if (newState) {
       for (const aligned of Object.values(newState.alignedStructures)) {
-        if (aligned.visible) this.viewer.setSubtreeVisibility(aligned.parentRef, true);
+        if (aligned.visible && !this.tileBus) this.viewer.setSubtreeVisibility(aligned.parentRef, true);
       }
     }
 
@@ -1192,6 +1224,7 @@ const color = getMolstarGhostColor(family);
 
       if (results.length > 0 && !Number.isNaN(results[0].rmsd)) {
         rmsd = results[0].rmsd;
+        this.alignedTransforms.set(alignedId, Mat4.clone(results[0].bTransform));
         await plugin
           .build()
           .to(chainComponent)
@@ -1224,7 +1257,7 @@ const color = getMolstarGhostColor(family);
       }
 
       const shouldShow =
-        this.viewMode === 'monomer' && this.activeMonomerChainId === targetChainId;
+        this.viewMode === 'monomer' && this.activeMonomerChainId === targetChainId && !this.tileBus;
       this.viewer.setSubtreeVisibility(chainComponent.ref, shouldShow);
 
       const alignedStructure: AlignedStructure = {
@@ -1263,6 +1296,12 @@ const color = getMolstarGhostColor(family);
     if (!aligned) return;
 
     await plugin.build().delete(aligned.parentRef).commit();
+    // Its residue sets were nodes under that parent and went with it.
+    for (const [key, r] of Array.from(this.shownResidues.entries())) {
+      if (r.aligned_id === alignedStructureId) this.shownResidues.delete(key);
+    }
+    this.alignedTransforms.delete(alignedStructureId);
+    this.lastAlignedColorings.delete(alignedStructureId);
     this.dispatch(removeSequence(`${aligned.sourcePdbId}_${aligned.sourceChainId}`));
     this.dispatch(removeAlignedStructure({ instanceId: this.id, targetChainId, alignedStructureId }));
   }
@@ -1361,7 +1400,13 @@ const color = getMolstarGhostColor(family);
   }
 
   highlightResidue(chainId: string, authSeqId: number, highlight: boolean): void {
-    if (!highlight) { this.viewer.highlightLoci(null); return; }
+    if (!highlight) { this.clearHighlight(); return; }
+    this.highlightPrimaryOnly(chainId, authSeqId);
+    if (chainId === this.activeMonomerChainId) this.tileBus?.highlightFrom('main', authSeqId, false);
+  }
+
+  /** Highlight in this viewer alone (the tile bus calls this; it must not call back into it). */
+  highlightPrimaryOnly(chainId: string, authSeqId: number): void {
     const structure = this.viewer.getCurrentStructure();
     if (!structure) return;
     const loci = executeQuery(buildResidueQuery(chainId, authSeqId), structure);
@@ -1394,31 +1439,41 @@ const color = getMolstarGhostColor(family);
     if (loci) this.viewer.focusLoci(loci);
   }
 
-  /** Select a single residue. Caller must call viewer.clearSelection() first. */
-  selectResidue(chainId: string, authSeqId: number): void {
-    const structure = this.viewer.getCurrentStructure();
-    if (!structure) return;
-    const loci = executeQuery(buildResidueQuery(chainId, authSeqId), structure);
-    this.viewer.addToSelection(loci);
+  /** Add residues of a chain to the selection. To replace it, call viewer.clearSelection() first. */
+  selectResidues(chainId: string, authSeqIds: number[]): void {
+    if (authSeqIds.length === 0) return;
+    this.selectPrimaryOnly(chainId, authSeqIds);
+    if (chainId === this.activeMonomerChainId) this.tileBus?.selectFrom('main', authSeqIds);
   }
 
-  /** Select a single residue on an aligned chain. Caller must call viewer.clearSelection() first. */
-  selectAlignedResidue(
+  /** Select in this viewer alone (the tile bus calls this). */
+  selectPrimaryOnly(chainId: string, authSeqIds: number[]): void {
+    const structure = this.viewer.getCurrentStructure();
+    if (!structure || authSeqIds.length === 0) return;
+    const loci = executeQuery(buildMultiResidueQuery(chainId, authSeqIds), structure);
+    if (loci) this.viewer.addToSelection(loci);
+  }
+
+  /** Add residues of an aligned chain to the selection. */
+  selectAlignedResidues(
     targetChainId: string,
     alignedStructureId: string,
     sourceChainId: string,
-    authSeqId: number
+    authSeqIds: number[]
   ): void {
+    if (authSeqIds.length === 0) return;
+    if (this.tileBus) { this.tileBus.selectFrom(alignedStructureId, authSeqIds); return; }
     const chainState = this.getMonomerChainState(targetChainId);
     const aligned = chainState?.alignedStructures[alignedStructureId];
     if (!aligned) return;
     const structure = this.viewer.getStructureFromRef(aligned.chainComponentRef);
     if (!structure) return;
-    const loci = executeQuery(buildResidueQuery(sourceChainId, authSeqId), structure);
-    this.viewer.addToSelection(loci);
+    const loci = executeQuery(buildMultiResidueQuery(sourceChainId, authSeqIds), structure);
+    if (loci) this.viewer.addToSelection(loci);
   }
 
   clearHighlight(): void {
+    this.tileBus?.clearHighlights('main');
     this.viewer.highlightLoci(null);
   }
 
@@ -1839,6 +1894,7 @@ const color = getMolstarGhostColor(family);
     if (!plugin) return;
 
     await this.restoreDefaultColors();
+    this.activeColorings = colorings;
 
     if (colorings.length === 0) {
       this.dispatch(setActiveColorscheme({ instanceId: this.id, colorschemeId: null }));
@@ -1926,6 +1982,8 @@ const color = getMolstarGhostColor(family);
   }
 
   async restoreDefaultColors(): Promise<void> {
+    const previousColorings = this.activeColorings;
+    this.activeColorings = [];
     const plugin = this.viewer.ctx;
     if (!plugin) return;
 
@@ -1942,6 +2000,35 @@ const color = getMolstarGhostColor(family);
       );
     } catch (err) {
       console.error(`[${this.id}] Failed to clear overpaint:`, err);
+    }
+
+    // Overview in ghost mode: applyColorscheme made the residues it painted opaque. Hand the
+    // ones on ghosted (alpha / beta) chains back to the ghost transparency, or they stay solid
+    // after their paint is gone.
+    if (this.viewMode !== 'monomer' && this.instanceState.ghostMode && previousColorings.length > 0) {
+      const paintedByChain = new Map<string, number[]>();
+      for (const c of previousColorings) {
+        const family = this.getChainFamily(c.chainId);
+        if (family !== 'tubulin_alpha' && family !== 'tubulin_beta') continue;
+        const ids = paintedByChain.get(c.chainId) ?? [];
+        ids.push(c.authSeqId);
+        paintedByChain.set(c.chainId, ids);
+      }
+      for (const [chainId, authSeqIds] of paintedByChain) {
+        try {
+          await setStructureTransparency(
+            plugin,
+            structureRef.components,
+            STRUCTURE_GHOST_TRANSPARENCY,
+            async (structure) => {
+              const loci = executeQuery(buildMultiResidueQuery(chainId, authSeqIds), structure);
+              return loci ?? StructureElement.Loci.none(structure);
+            }
+          );
+        } catch (err) {
+          console.error(`[${this.id}] Failed to restore ghost transparency for ${chainId}:`, err);
+        }
+      }
     }
 
     // Only restore ghost transparency if no window mask is active.
@@ -2057,9 +2144,12 @@ const color = getMolstarGhostColor(family);
       );
     }
 
+    // In range: the same ghost transparency the whole chain has without a mask
+    // (applyGhostToChain), so switching "in-range only" on does not turn the
+    // chain solid. Annotated residues in range (pinned) are solid, as always.
     if (visibleAuthSeqIds.length > 0) {
       await setStructureTransparency(
-        plugin, chainComponents, 0,
+        plugin, chainComponents, 0.75,
         async (s) => executeQuery(buildMultiResidueQuery(chainId, visibleAuthSeqIds), s)
           ?? StructureElement.Loci.none(s)
       );
@@ -2094,6 +2184,13 @@ const color = getMolstarGhostColor(family);
     visibleAuthSeqIds: number[],
     pinnedAuthSeqIds: number[] = []
   ): Promise<void> {
+    if (this.tileBus) {
+      this.activeAlignedWindowMasks.set(alignedStructureId, {
+        targetChainId, alignedStructureId, sourceChainId, visibleAuthSeqIds, pinnedAuthSeqIds,
+      });
+      this.tileBus.setMask(alignedStructureId, { visible: visibleAuthSeqIds, pinned: pinnedAuthSeqIds });
+      return;
+    }
     const plugin = this.viewer.ctx;
     if (!plugin) return;
 
@@ -2155,6 +2252,7 @@ const color = getMolstarGhostColor(family);
     alignedStructureId: string
   ): Promise<void> {
     this.activeAlignedWindowMasks.delete(alignedStructureId);
+    if (this.tileBus) { this.tileBus.setMask(alignedStructureId, null); return; }
 
     const plugin = this.viewer.ctx;
     if (!plugin) return;
@@ -2174,6 +2272,49 @@ const color = getMolstarGhostColor(family);
 
 
   // ============================================================
+  // Tiled 3D view
+  // ============================================================
+
+  getAlignedTransform(alignedStructureId: string): Mat4 | null {
+    return this.alignedTransforms.get(alignedStructureId) ?? null;
+  }
+
+  /** The paint and the in-range mask an aligned chain has now, for a tile that has just loaded. */
+  getAlignedLook(alignedStructureId: string): { paint: TilePaint[]; mask: TileMask | null; sets: TileSet[] } {
+    const mask = this.activeAlignedWindowMasks.get(alignedStructureId);
+    return {
+      sets: this.alignedSets(alignedStructureId),
+      paint: (this.lastAlignedColorings.get(alignedStructureId) ?? []).map(c => ({ authSeqId: c.authSeqId, color: c.color })),
+      mask: mask ? { visible: mask.visibleAuthSeqIds, pinned: mask.pinnedAuthSeqIds } : null,
+    };
+  }
+
+  /** Turn the tiled view on (a bus) or off (null). On: the aligned chains leave this viewer.
+   *  Off: they come back, with the paint and masks they were given meanwhile. */
+  async setTileBus(bus: TileBus | null): Promise<void> {
+    if (this.tileBus === bus) return;
+    this.tileBus = bus;
+    this.viewer.onClearSelection = bus ? () => bus.clearSelections() : null;
+    const targetChainId = this.activeMonomerChainId;
+    const aligned = targetChainId
+      ? Object.values(this.getMonomerChainState(targetChainId)?.alignedStructures ?? {})
+      : [];
+    for (const a of aligned) {
+      const show = !bus && a.visible && this.viewMode === 'monomer';
+      this.viewer.setSubtreeVisibility(a.parentRef, show);
+      this.viewer.setSubtreeVisibility(a.chainComponentRef, show);
+    }
+    if (bus || !targetChainId) return;
+    for (const a of aligned) {
+      if (!a.visible) continue;
+      // A mask that was lifted while the chain was in a tile is still on its copy here.
+      if (!this.activeAlignedWindowMasks.has(a.id)) await this.clearWindowMaskForAligned(targetChainId, a.id);
+      await this.applyColorschemeToAligned(targetChainId, a.id, this.lastAlignedColorings.get(a.id) ?? []);
+    }
+    await this.reapplyAlignedWindowMasks();
+  }
+
+  // ============================================================
   // Aligned chain visibility -- use parentRef to fully hide
   // ============================================================
 
@@ -2182,7 +2323,7 @@ const color = getMolstarGhostColor(family);
     if (!aligned) return;
 
     const shouldReallyShow =
-      visible && this.viewMode === 'monomer' && this.activeMonomerChainId === targetChainId;
+      visible && this.viewMode === 'monomer' && this.activeMonomerChainId === targetChainId && !this.tileBus;
 
     // Toggle both the parent structure subtree and the chain-component subtree.
     // Redundant in normal conditions (the parentRef subtree contains the
@@ -2196,6 +2337,13 @@ const color = getMolstarGhostColor(family);
     );
   }
 
+
+  /** The same, for a caller that holds only the aligned structure's id (the assistant's
+   *  "hide structure 2"). */
+  setAlignedVisibleById(alignedStructureId: string, visible: boolean): void {
+    const a = this.alignedById(alignedStructureId);
+    if (a) this.setAlignedStructureVisible(a.targetChainId, a.id, visible);
+  }
 
   /**
    * Create a temporary ball-and-stick representation for a single residue,
@@ -2355,6 +2503,7 @@ const color = getMolstarGhostColor(family);
     }
     if (targets.size === 0) throw new Error(`no such chain here: ${chainIds.join(', ')}`);
     await this.applyChainStyles(targets);
+    await this.recolorShownResidues();
     return targets.size;
   }
 
@@ -2394,17 +2543,59 @@ const color = getMolstarGhostColor(family);
     await plugin.builders.structure.representation.addRepresentation(component, {
       type,
       typeParams,
-      color: 'element-symbol',
-      colorParams: { carbonColor: { name: 'uniform', params: { value: this.currentChainColor(chainId) } } },
+      color: 'uniform',
+      colorParams: { value: this.currentChainColor(chainId) },
     } as any);
+    await this.paintSetLikeChain(component.ref, chainId);
     this.shownResidues.set(id, { id, auth_asym_id: chainId, start: lo, end: hi, representation, ref: component.ref });
+  }
+
+  /** Give a residue-set component the annotation paint its chain carries now, so
+   *  the set looks like the part of the model it was cut from. */
+  private async paintSetLikeChain(componentRef: string, chainId: string): Promise<void> {
+    const plugin = this.viewer.ctx;
+    const mine = this.activeColorings.filter(c => c.chainId === chainId);
+    if (!plugin || mine.length === 0) return;
+    const components = this.findHierarchyComponentsForRef(componentRef);
+    if (components.length === 0) return;
+    const byColor = new Map<Color, number[]>();
+    for (const c of mine) {
+      if (!byColor.has(c.color)) byColor.set(c.color, []);
+      byColor.get(c.color)!.push(c.authSeqId);
+    }
+    for (const [color, authSeqIds] of Array.from(byColor.entries())) {
+      await setStructureOverpaint(plugin, components, color, async (structure) =>
+        executeQuery(buildMultiResidueQuery(chainId, authSeqIds), structure) ?? StructureElement.Loci.none(structure));
+    }
+  }
+
+  /** Residue sets drawn without a colour of their own follow their chain: called
+   *  when the chains' base colour changes (ghost mode on or off). */
+  private async recolorShownResidues(): Promise<void> {
+    const plugin = this.viewer.ctx;
+    if (!plugin || this.shownResidues.size === 0) return;
+    const builder = plugin.build();
+    let touched = false;
+    for (const r of Array.from(this.shownResidues.values())) {
+      if (r.color || r.aligned_id) continue;
+      const value = this.currentChainColor(r.auth_asym_id);
+      for (const cell of this.findReprCells(r.ref)) {
+        builder.to(cell.transform.ref).update(
+          StateTransforms.Representation.StructureRepresentation3D,
+          old => ({ ...old, colorTheme: { name: 'uniform', params: { value } } })
+        );
+        touched = true;
+      }
+    }
+    if (touched) await builder.commit();
   }
 
   /**
    * Draw a residue SET of a chain on top of what is there and keep it until
    * clearShownResidues(): residues picked by a number list (author numbering),
-   * by residue name, or both. `color` paints the carbons; without it they take
-   * the chain's colour. Returns how many residues were drawn.
+   * by residue name, or both. With `color` the set is that colour; without it
+   * the set looks like its chain does now (ghost, family or assistant colour,
+   * plus any annotation paint). Returns how many residues were drawn.
    */
   async styleResidues(
     chainId: string,
@@ -2412,7 +2603,9 @@ const color = getMolstarGhostColor(family);
     representation: ChainRepr = 'ball_and_stick',
     color?: string,
     label?: string,
+    alignedId?: string,
   ): Promise<number> {
+    if (alignedId) return this.styleAlignedResidues(alignedId, sel, representation, color, label);
     const plugin = this.viewer.ctx;
     const structureRef = this.instanceState.structureRef;
     if (!plugin || !structureRef) throw new Error('no structure is loaded');
@@ -2439,9 +2632,10 @@ const color = getMolstarGhostColor(family);
     await plugin.builders.structure.representation.addRepresentation(component, {
       type,
       typeParams,
-      color: 'element-symbol',
-      colorParams: { carbonColor: { name: 'uniform', params: { value: color ? Color.fromHexStyle(color) : this.currentChainColor(chainId) } } },
+      color: 'uniform',
+      colorParams: { value: color ? Color.fromHexStyle(color) : this.currentChainColor(chainId) },
     } as any);
+    if (!color) await this.paintSetLikeChain(component.ref, chainId);
     this.shownResidues.set(id, {
       id, auth_asym_id: chainId,
       start: ids ? ids[0] : 0, end: ids ? ids[ids.length - 1] : 0,
@@ -2449,6 +2643,101 @@ const color = getMolstarGhostColor(family);
       ref: component.ref,
     });
     return count;
+  }
+
+  // ── Residue sets on an aligned chain ─────────────────────────────────────
+  // The same thing styleResidues() draws on the primary structure, on the copy of an aligned
+  // chain this viewer holds: a component cut from the aligned entry, moved by the chain's
+  // superposition matrix. The sets live in shownResidues with `aligned_id`, so clearing, undo
+  // and the view state cover them; while the tiled view is on they are also handed to the
+  // chain's tile, which draws its own copy (the one here is hidden with the chain).
+
+  /** The aligned structure of the active chain that is this entry's chain, or null. */
+  findAlignedId(pdbId: string, chainId: string): string | null {
+    const active = this.activeMonomerChainId;
+    const aligned = active ? Object.values(this.getMonomerChainState(active)?.alignedStructures ?? {}) : [];
+    const want = pdbId.toUpperCase();
+    return aligned.find(a => a.sourcePdbId.toUpperCase() === want && a.sourceChainId === chainId)?.id ?? null;
+  }
+
+  isLoadedEntry(pdbId: string): boolean {
+    return (this.loadedStructure ?? '').toUpperCase() === pdbId.toUpperCase();
+  }
+
+  private alignedById(alignedId: string): AlignedStructure | null {
+    for (const chain of Object.values(this.instanceState.monomerChainStates ?? {})) {
+      const hit = chain?.alignedStructures?.[alignedId];
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  private async styleAlignedResidues(
+    alignedId: string,
+    sel: { authSeqIds?: number[]; residueNames?: string[] },
+    representation: ChainRepr,
+    color?: string,
+    label?: string,
+  ): Promise<number> {
+    const plugin = this.viewer.ctx;
+    const aligned = this.alignedById(alignedId);
+    if (!plugin || !aligned) throw new Error('that aligned chain is not loaded');
+    const ids = sel.authSeqIds?.length ? Array.from(new Set(sel.authSeqIds)).sort((a, b) => a - b) : undefined;
+    const names = sel.residueNames?.length ? sel.residueNames.map(n => n.toUpperCase()) : undefined;
+    if (!ids && !names) throw new Error('no residues were named');
+
+    let h = 5381;
+    for (const ch of `${ids?.join(',') ?? '*'}|${names?.join(',') ?? '*'}`) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0;
+    const id = `${alignedId}:set-${h.toString(36)}`;
+    await this.clearShownResidues(id);
+
+    const component = await plugin.builders.structure.tryCreateComponentFromExpression(
+      aligned.parentRef,
+      buildResidueSetQuery(aligned.sourceChainId, ids, names),
+      `shown-residues-${id}`,
+      { label: label ?? `Residues ${id}` }
+    );
+    if (!component) return 0;
+    const count = (component.cell?.obj?.data as { polymerResidueCount?: number } | undefined)?.polymerResidueCount ?? 0;
+
+    const matrix = this.alignedTransforms.get(alignedId);
+    if (matrix) {
+      await plugin.build().to(component)
+        .apply(StateTransforms.Model.TransformStructureConformation, {
+          transform: { name: 'matrix' as const, params: { data: matrix, transpose: false } },
+        })
+        .commit();
+    }
+    const { type, typeParams } = molstarRepr(representation, false);
+    await plugin.builders.structure.representation.addRepresentation(component, {
+      type,
+      typeParams,
+      color: 'uniform',
+      colorParams: { value: color ? Color.fromHexStyle(color) : getMolstarGhostColor(aligned.family) },
+    } as any);
+    // A node added under a hidden parent is not hidden by itself.
+    const show = aligned.visible && this.viewMode === 'monomer'
+      && this.activeMonomerChainId === aligned.targetChainId && !this.tileBus;
+    this.viewer.setSubtreeVisibility(component.ref, show);
+
+    this.shownResidues.set(id, {
+      id, auth_asym_id: aligned.sourceChainId, aligned_id: alignedId,
+      start: ids ? ids[0] : 0, end: ids ? ids[ids.length - 1] : 0,
+      representation, auth_seq_ids: ids, residue_names: names, color, label, count,
+      ref: component.ref,
+    });
+    this.tileBus?.setSets(alignedId, this.alignedSets(alignedId));
+    return count;
+  }
+
+  /** The residue sets now drawn on an aligned chain, in the form a tile takes. */
+  private alignedSets(alignedId: string): TileSet[] {
+    return Array.from(this.shownResidues.values())
+      .filter(r => r.aligned_id === alignedId)
+      .map(r => ({
+        id: r.id, authSeqIds: r.auth_seq_ids, residueNames: r.residue_names,
+        representation: r.representation, color: r.color,
+      }));
   }
 
   /**
@@ -2511,12 +2800,15 @@ const color = getMolstarGhostColor(family);
     const plugin = this.viewer.ctx;
     if (!plugin) return;
     const ids = id ? [id] : Array.from(this.shownResidues.keys());
+    const touched = new Set<string>();
     for (const key of ids) {
       const entry = this.shownResidues.get(key);
       if (!entry) continue;
       try { await plugin.build().delete(entry.ref).commit(); } catch { /* already gone */ }
       this.shownResidues.delete(key);
+      if (entry.aligned_id) touched.add(entry.aligned_id);
     }
+    for (const alignedId of Array.from(touched)) this.tileBus?.setSets(alignedId, this.alignedSets(alignedId));
   }
 
   /**
@@ -2590,8 +2882,13 @@ const color = getMolstarGhostColor(family);
     for (const key of Object.keys(state.components)) {
       visibility[key] = state.componentStates[key]?.visible !== false;
     }
+    const alignedVisible: Record<string, boolean> = {};
+    for (const chain of Object.values(state.monomerChainStates ?? {})) {
+      for (const a of Object.values(chain?.alignedStructures ?? {})) alignedVisible[a.id] = a.visible;
+    }
     this.undoStack.push({
       visibility,
+      alignedVisible,
       chainStyles: Array.from(this.chainStyles.entries()).map(([k, v]) => [k, { ...v }] as [string, ChainStyle]),
       shownResidues: Array.from(this.shownResidues.values()).map(({ ref: _ref, ...rest }) => rest),
       spinning: this.spinning,
@@ -2620,6 +2917,11 @@ const color = getMolstarGhostColor(family);
     for (const key of Array.from(this.isolationHid)) {
       if (snap.visibility[key] !== false) this.isolationHid.delete(key);  // shown again by this undo
     }
+    // The eyes of the aligned structures (one removed since stays removed).
+    for (const [alignedId, want] of Object.entries(snap.alignedVisible)) {
+      const a = this.alignedById(alignedId);
+      if (a && a.visible !== want) this.setAlignedStructureVisible(a.targetChainId, a.id, want);
+    }
 
     const saved = new Map(snap.chainStyles);
     const targets = new Map<string, ChainStyle>();
@@ -2637,7 +2939,9 @@ const color = getMolstarGhostColor(family);
     for (const r of snap.shownResidues) {
       if (this.shownResidues.has(r.id)) continue;
       if (r.auth_seq_ids || r.residue_names) {
-        await this.styleResidues(r.auth_asym_id, { authSeqIds: r.auth_seq_ids, residueNames: r.residue_names }, r.representation, r.color, r.label);
+        // A set of an aligned chain that has been removed since cannot come back.
+        if (r.aligned_id && !this.alignedById(r.aligned_id)) continue;
+        await this.styleResidues(r.auth_asym_id, { authSeqIds: r.auth_seq_ids, residueNames: r.residue_names }, r.representation, r.color, r.label, r.aligned_id);
       } else {
         await this.showResidues(r.auth_asym_id, r.start, r.end, r.representation);
       }

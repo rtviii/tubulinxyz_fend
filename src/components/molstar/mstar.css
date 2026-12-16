@@ -66,3 +66,32 @@
   display: none !important;
 
 }
+
+/* Mol*'s own viewport toolbar is not shown anywhere: the page has its own controls. */
+.msp-viewport-controls {
+  display: none !important;
+}
+
+/* The label of what is under the pointer (bottom right of the canvas), in the
+   house voice instead of Mol*'s beige box. */
+.msp-plugin .msp-highlight-toast-wrapper {
+  right: 8px;
+  bottom: 8px;
+}
+.msp-plugin .msp-highlight-info {
+  background: var(--hb-page, #fff);
+  border: 1px solid var(--hb-card-line, #d3dde8);
+  border-radius: 2px;
+  color: var(--hb-ink-2, #1e293b);
+  font: 400 10px var(--hb-mono, ui-monospace, monospace);
+  line-height: 1.5;
+  padding: 3px 7px;
+  opacity: 1;
+  max-width: 340px;
+}
+.msp-plugin .msp-highlight-info-additional {
+  color: var(--hb-ink-3, #5b7089);
+}
+.msp-plugin .msp-highlight-info-hr {
+  background-color: var(--hb-line, #e4eaf1);
+}

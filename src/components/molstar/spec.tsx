@@ -2,7 +2,7 @@ import React, { forwardRef } from 'react';
 import { DefaultPluginUISpec, PluginUISpec } from "molstar/lib/mol-plugin-ui/spec";
 import { PluginConfig } from 'molstar/lib/mol-plugin/config';
 import { PluginBehaviors } from 'molstar/lib/mol-plugin/behavior';
-import { PluginSpec } from "molstar/lib/mol-plugin/spec";
+import { DefaultPluginSpec, PluginSpec } from "molstar/lib/mol-plugin/spec";
 import { StateTransforms } from "molstar/lib/mol-plugin-state/transforms";
 import { StateActions } from 'molstar/lib/mol-plugin-state/actions';
 
@@ -17,7 +17,6 @@ export const ribxzSpec: PluginUISpec = {
     // PluginSpec.Behavior(PluginBehaviors.Camera.FocusLoci),
     // PluginSpec.Behavior(PluginBehaviors.Representation.FocusLoci),
     PluginSpec.Behavior(PluginBehaviors.Representation.SelectLoci),
-    PluginSpec.Behavior(PluginBehaviors.Camera.CameraAxisHelper),
     PluginSpec.Behavior(PluginBehaviors.CustomProps.StructureInfo),
     PluginSpec.Behavior(PluginBehaviors.CustomProps.Interactions),
     PluginSpec.Behavior(PluginBehaviors.CustomProps.SecondaryStructure),
@@ -25,10 +24,18 @@ export const ribxzSpec: PluginUISpec = {
   ],
   config: [
     [PluginConfig.VolumeStreaming.Enabled, true],
-    [PluginConfig.Viewport.ShowSelectionMode, true],
-    [PluginConfig.Viewport.ShowSettings, true],
-    [PluginConfig.Viewport.ShowAnimation, true],
-    [PluginConfig.Viewport.ShowTrajectoryControls, true],
+    // Mol*'s own viewport toolbar (top right) is off: the page's controls are ours.
+    [PluginConfig.Viewport.ShowControls, false],
+    [PluginConfig.Viewport.ShowSelectionMode, false],
+    [PluginConfig.Viewport.ShowSettings, false],
+    [PluginConfig.Viewport.ShowAnimation, false],
+    [PluginConfig.Viewport.ShowTrajectoryControls, false],
+    [PluginConfig.Viewport.ShowScreenshotControls, false],
+    [PluginConfig.Viewport.ShowReset, false],
+    [PluginConfig.Viewport.ShowExpand, false],
+    [PluginConfig.Viewport.ShowToggleFullscreen, false],
+    [PluginConfig.Viewport.ShowIllumination, false],
+    [PluginConfig.Viewport.ShowXR, 'never'],
   ],
   actions: [
     PluginSpec.Action(StateActions.Structure.DownloadStructure),
@@ -54,6 +61,27 @@ export const ribxzSpec: PluginUISpec = {
     },
     remoteState: 'none',
   },
+};
+
+// A tile of the tiled 3D view (components/molstar/tiles): a headless plugin, mounted with
+// PluginContext.mountAsync, so there is no Mol* React tree around the canvas at all.
+//
+// The canvas is lean, as in hetstar's replicas. A tile always draws through Mol*'s
+// postprocessing (the outline) and its own antialiasing pass, so multisampling the canvas
+// antialiases nothing and costs a resolve of the whole canvas per frame; and nothing reads a
+// tile's canvas back, so the browser need not keep each frame after showing it.
+export const tileSpec: PluginSpec = {
+  ...DefaultPluginSpec(),
+  behaviors: [
+    PluginSpec.Behavior(PluginBehaviors.Representation.HighlightLoci, { mark: true }),
+    PluginSpec.Behavior(PluginBehaviors.Representation.SelectLoci),
+    PluginSpec.Behavior(PluginBehaviors.CustomProps.StructureInfo),
+    PluginSpec.Behavior(PluginBehaviors.CustomProps.SecondaryStructure),
+  ],
+  config: [
+    [PluginConfig.General.DisableAntialiasing, true],
+    [PluginConfig.General.DisablePreserveDrawingBuffer, true],
+  ],
 };
 
 // Container component for Molstar viewer

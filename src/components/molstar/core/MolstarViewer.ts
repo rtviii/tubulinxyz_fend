@@ -2,6 +2,8 @@ import { createPluginUI } from 'molstar/lib/mol-plugin-ui';
 import { PluginUIContext } from 'molstar/lib/mol-plugin-ui/context';
 import { renderReact18 } from 'molstar/lib/mol-plugin-ui/react18';
 import { PluginUISpec } from 'molstar/lib/mol-plugin-ui/spec';
+import { PluginContext } from 'molstar/lib/mol-plugin/context';
+import { PluginSpec } from 'molstar/lib/mol-plugin/spec';
 import { PluginCommands } from 'molstar/lib/mol-plugin/commands';
 import { Color } from 'molstar/lib/mol-util/color';
 import { Vec3 } from 'molstar/lib/mol-math/linear-algebra/3d/vec3';
@@ -31,6 +33,24 @@ export class MolstarViewer {
     return this.initPromise;
   }
 
+  /**
+   * A plugin with no Mol* React tree around the canvas (the tiles of the tiled view). Returns
+   * false when no WebGL canvas could be had; createPluginUI, by contrast, swallows that failure
+   * and hands back a plugin that draws nothing.
+   */
+  async initHeadless(container: HTMLElement, spec: PluginSpec): Promise<boolean> {
+    if (this.ctx) return true;
+    const ctx = new PluginContext(spec);
+    await ctx.init();
+    if (!(await ctx.mountAsync(container))) {
+      ctx.dispose();
+      return false;
+    }
+    // Everything this wrapper and its callers use is PluginContext's own.
+    this.ctx = ctx as PluginUIContext;
+    return true;
+  }
+
   handleResize() {
     this.ctx?.canvas3d?.handleResize();
   }
@@ -56,6 +76,8 @@ export class MolstarViewer {
         },
       },
     });
+    // No orientation axes in the corner of the canvas.
+    this.ctx.canvas3d?.setProps({ camera: { helper: { axes: { name: 'off', params: {} } } } });
   }
 
   /** The canvas ground, as 0xRRGGBB. The viewer page sets it from the theme. */
@@ -123,7 +145,10 @@ export class MolstarViewer {
     if (!loci || StructureElement.Loci.isEmpty(loci)) {
       this.ctx.managers.interactivity.lociHighlights.clearHighlights();
     } else {
-      this.ctx.managers.interactivity.lociHighlights.highlight({ loci }, false);
+      // highlightOnly, not highlight: highlight() adds to what is already marked, so
+      // sweeping the pointer along the sequence left every residue marked and
+      // stacked one label line per residue in Mol*'s corner box.
+      this.ctx.managers.interactivity.lociHighlights.highlightOnly({ loci }, false);
     }
   }
 
@@ -164,8 +189,10 @@ export class MolstarViewer {
   //----
 
 
+  // `pdbId` is the entry the residue's model came from. A chain letter alone does not say which
+  // chain was hit once aligned chains from other entries are in the scene (1JFF:A next to 6S8L:A).
   subscribeToHover(
-    callback: (info: { chainId: string; authSeqId: number; position3d?: [number, number, number]; pageCoords?: [number, number] } | null) => void
+    callback: (info: { pdbId: string; chainId: string; authSeqId: number; position3d?: [number, number, number]; pageCoords?: [number, number] } | null) => void
   ): () => void {
     if (!this.ctx) {
       console.warn('[MolstarViewer] Cannot subscribe to hover - not initialized');
@@ -198,7 +225,7 @@ export class MolstarViewer {
             ? [(e as any).page[0], (e as any).page[1]]
             : undefined;
 
-          callback({ chainId, authSeqId, position3d, pageCoords });
+          callback({ pdbId: location.unit.model.entryId, chainId, authSeqId, position3d, pageCoords });
           emitted = true;
         });
       } else {
@@ -210,7 +237,7 @@ export class MolstarViewer {
   }
 
   subscribeToClick(
-    callback: (info: { chainId: string; authSeqId: number } | null) => void
+    callback: (info: { pdbId: string; chainId: string; authSeqId: number; shift: boolean } | null) => void
   ): () => void {
     if (!this.ctx) {
       return () => { };
@@ -225,7 +252,7 @@ export class MolstarViewer {
           if (emitted) return;
           const chainId = StructureProperties.chain.auth_asym_id(location);
           const authSeqId = StructureProperties.residue.auth_seq_id(location);
-          callback({ chainId, authSeqId });
+          callback({ pdbId: location.unit.model.entryId, chainId, authSeqId, shift: e.modifiers.shift });
           emitted = true;
         });
       } else {
@@ -237,7 +264,11 @@ export class MolstarViewer {
   }
   // --- Selection ---
 
+  /** Called whenever this viewer's selection is cleared: the tiled view clears its tiles with it. */
+  onClearSelection: (() => void) | null = null;
+
   clearSelection(): void {
+    this.onClearSelection?.();
     this.ctx?.managers.interactivity.lociSelects.deselectAll();
     this.ctx?.managers.structure.selection.clear();
   }
