@@ -369,9 +369,6 @@ export default function Page() {
               <h2 className="text-hb-ink-1" style={{ font: '600 21px/1.2 var(--hb-cond)', letterSpacing: '.005em' }}>
                 Ask the tubulin assistant
               </h2>
-              <p className="mt-1 text-[13px] leading-[1.45] text-hb-ink-3">
-                Find structures, binding sites, ligands and mutations in plain language.
-              </p>
             </div>
           )}
           <LandingChatInput

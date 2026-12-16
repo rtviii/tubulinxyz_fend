@@ -156,7 +156,6 @@ export function ViewerAssistantPanel({ entities, summary, navCard, answer, cards
                 type="button"
                 onClick={() => onRunAction?.(s.action)}
                 className="hb-tag hb-tag-pick"
-                title="Visualize this in the viewer / MSA"
               >
                 {s.label}
               </button>
@@ -240,7 +239,7 @@ function EntityPill({
       onMouseEnter={() => interactive && applyHighlight(instance, entity, true)}
       onMouseLeave={() => interactive && applyHighlight(instance, entity, false)}
       onClick={() => interactive && applyFocus(instance, entity)}
-      title={interactive ? 'Click to focus, hover to highlight' : meta.label}
+      title={meta.label}
     >
       <meta.Icon size={9} strokeWidth={1.5} />
       <span>{label}</span>

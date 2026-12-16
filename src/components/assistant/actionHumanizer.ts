@@ -179,7 +179,7 @@ export function describeAppliedActions(actions: AssistantViewerActionCall[]): st
       case 'IsolateResidues': {
         const what = String(a.label ?? 'these residues');
         const how = REPR_LABEL[String(a.representation ?? 'ball_and_stick')] ?? 'sticks';
-        const line = `Only ${what} shown, as ${how}; the rest is hidden (undo or reset brings it back)`;
+        const line = `Only ${what} shown, as ${how}`;
         return a.note ? `${line}. ${String(a.note)}` : line;
       }
       case 'ClearShownResidues':

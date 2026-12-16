@@ -7,10 +7,11 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { buildStructureUrl } from '@/lib/url_state';
-import { useAppStore } from '@/store/store';
+import { useAppDispatch, useAppSelector, useAppStore } from '@/store/store';
+import { selectSidePanelOpen, setSidePanelOpen } from '@/store/slices/chainFocusSlice';
 import { collectDiagnostics, installDiagnostics } from '@/lib/diagnostics';
 import { Check, Glyph, Popover, SectionHead } from './controls';
-import { IconCube, IconExport, IconGrid, IconHome, IconMail, IconTheme } from './icons';
+import { IconCube, IconExport, IconGrid, IconHome, IconMail, IconSidePanel, IconTheme } from './icons';
 import { useTheme } from './theme';
 
 // The structure the rail's viewer button opens from anywhere but a structure page: the tubulin
@@ -37,6 +38,8 @@ export function Rail() {
   const [attach, setAttach] = useState(true);
   const [copied, setCopied] = useState(false);
   const store = useAppStore();
+  const dispatch = useAppDispatch();
+  const sidePanelOpen = useAppSelector(selectSidePanelOpen);
   useEffect(() => { installDiagnostics(); }, []);
 
   const openFeedback = () => {
@@ -64,7 +67,7 @@ export function Rail() {
       <Link href="/" className="hb-rail-btn" data-on={on(pathname === '/')} title="Home">
         <IconHome />
       </Link>
-      <Link href="/structures" className="hb-rail-btn" data-on={on(pathname === '/structures')} title="Structures: browse the catalogue">
+      <Link href="/structures" className="hb-rail-btn" data-on={on(pathname === '/structures')} title="Structures">
         <IconGrid />
       </Link>
       {onStructure ? (
@@ -72,16 +75,27 @@ export function Rail() {
           <IconCube />
         </span>
       ) : (
-        <Link href={FEATURED_HREF} className="hb-rail-btn" title="Structure viewer: open the featured structure">
+        <Link href={FEATURED_HREF} className="hb-rail-btn" title="Structure viewer">
           <IconCube />
         </Link>
+      )}
+      {onStructure && (
+        <button
+          type="button"
+          className="hb-rail-btn"
+          data-on={on(sidePanelOpen)}
+          onClick={() => dispatch(setSidePanelOpen(!sidePanelOpen))}
+          title={sidePanelOpen ? 'Hide the side panel' : 'Show the side panel'}
+        >
+          <IconSidePanel />
+        </button>
       )}
       <div className="hb-rail-sep" />
       <Link href="/export" className="hb-rail-btn" data-on={on(pathname === '/export')} title="Export a figure">
         <IconExport />
       </Link>
       <div className="flex-1" />
-      <button type="button" className="hb-rail-btn" onClick={toggleTheme} title={`Theme: ${theme}. Switch to ${theme === 'dark' ? 'light' : 'dark'}`}>
+      <button type="button" className="hb-rail-btn" onClick={toggleTheme} title={theme === 'dark' ? 'Light theme' : 'Dark theme'}>
         <IconTheme />
       </button>
       <button
@@ -101,13 +115,13 @@ export function Rail() {
             autoFocus
             value={feedbackText}
             onChange={(e) => setFeedbackText(e.target.value)}
-            placeholder="What went wrong, what you expected, what you would like to see"
+            placeholder="Your message"
             rows={4}
             className="hb-field w-full resize-none"
             style={{ height: 'auto', padding: '4px 6px', lineHeight: 1.4 }}
           />
-          <Check checked={attach} onChange={setAttach} title="Adds the text below to the message: the page you are on, your last question to the assistant, and the errors the page logged">
-            Attach what the app saw
+          <Check checked={attach} onChange={setAttach}>
+            Attach diagnostics
           </Check>
           {attach && (
             <pre className="max-h-[120px] overflow-auto border-l border-hb-line pl-2 font-mono text-[9.5px] leading-[1.45] text-hb-ink-3 whitespace-pre-wrap break-words">
@@ -115,13 +129,10 @@ export function Rail() {
             </pre>
           )}
           <div className="flex items-center justify-end gap-1.5">
-            <span className="hb-unit flex-1" style={{ whiteSpace: 'normal' }}>
-              {FEEDBACK_EMAIL ? 'Opens your mail program; nothing is sent from here.' : 'Copy this into a message to us.'}
-            </span>
+            <span className="flex-1" />
             <button
               type="button"
               className="hb-btn hb-btn-sm"
-              title="Copy the message and the attached text, to paste into any mail or chat"
               onClick={() => { navigator.clipboard.writeText(report).then(() => setCopied(true)).catch(() => {}); }}
             >
               {copied ? 'Copied' : 'Copy'}

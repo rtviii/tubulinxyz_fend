@@ -232,7 +232,6 @@ export function AssistantResultsPanel({ response, onDismiss, embedded = false, h
                       onMouseEnter={() => applyHighlight(instance, e, true)}
                       onMouseLeave={() => applyHighlight(instance, e, false)}
                       onClick={() => applyFocus(instance, e)}
-                      title="Hover to highlight in the 3D viewer, click to focus"
                     >
                       <meta.Icon size={9} strokeWidth={1.5} />
                       <span>{labelFor(e)}</span>

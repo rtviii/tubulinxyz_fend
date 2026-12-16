@@ -32,7 +32,7 @@ export function StageNumber({ n }: { n: number }) {
   return (
     <span
       className="hb-tag"
-      title={`Structure ${n}: name it by this number when you ask the assistant`}
+      title={`Structure ${n}`}
       style={{ minWidth: 14, textAlign: 'center', padding: '0 3px' }}
     >
       {n}

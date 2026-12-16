@@ -370,8 +370,8 @@ export function PerChainPtmDropdown({ chainKey }: Props) {
             !data || data.ligandsOnly ? <div className="px-[9px] py-2"><Busy label="loading annotations" /></div> :
             <div className="hb-note px-[9px] py-2" style={{ lineHeight: 1.45, whiteSpace: 'normal' }}>
               {includedTaxIds.length === 0
-                  ? 'pick a species above (or a group) to surface PTMs'
-                  : `no PTMs reported for ${speciesLabel} in the Morrissette dataset; try adjacent species`}
+                  ? 'pick a species'
+                  : `none for ${speciesLabel}`}
             </div>
           )}
         </div>,

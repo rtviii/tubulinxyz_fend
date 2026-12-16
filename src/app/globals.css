@@ -111,6 +111,12 @@
     color: var(--hb-ink-1); white-space: nowrap; }
   .hb-sec-rule { flex: 1 1 auto; min-width: 12px; height: 1px; background: var(--hb-head-rule); }
   .hb-sec-meta { font: 400 9px var(--hb-mono); text-transform: uppercase; letter-spacing: .09em; color: var(--hb-ink-4); white-space: nowrap; }
+  /* A head that opens and closes its section: a caret before the title. */
+  .hb-sec-head[role="button"] { cursor: pointer; user-select: none; outline: none; }
+  .hb-sec-head[role="button"]:hover .hb-sec-title, .hb-sec-head[role="button"]:focus-visible .hb-sec-title { color: var(--hb-head-accent); }
+  .hb-sec-caret { flex-shrink: 0; width: 0; height: 0; margin-right: -3px; border-left: 4px solid var(--hb-ink-3);
+    border-top: 3px solid transparent; border-bottom: 3px solid transparent; transition: transform .1s ease; }
+  .hb-sec-caret[data-open] { transform: rotate(90deg); }
 
   /* What floats: the one place a shadow is allowed. */
   .hb-pop { background: var(--hb-page); border: 1px solid var(--hb-field-line); border-radius: 2px; box-shadow: var(--hb-pop-shadow);
@@ -143,15 +149,19 @@
   .hb-g-trk::before { content: ''; position: absolute; left: 15px; top: 0; bottom: 0; width: 1px; background: var(--hb-line); }
   .hb-g-trk .hb-g-name { font-weight: 400; font-size: 9.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .hb-g-trk .hb-g-sub { color: var(--hb-label-ink); }
-  /* The row's far end: a count at rest; on hover the count yields to the row's actions. A switch
-     that is off stays in view (.hb-g-keep), so a hidden layer never reads as a missing one. */
-  .hb-g-end { margin-left: auto; display: inline-flex; align-items: center; gap: 1px; flex-shrink: 0; }
+  /* The row's far end: a count and an eye. The eye's place is always kept, and the row's other
+     actions come up over the count on hover, so nothing in the row moves. A switch that is off
+     stays in view (.hb-g-keep), so a hidden layer never reads as a missing one. */
+  .hb-g-end { position: relative; margin-left: auto; display: inline-flex; align-items: center; gap: 1px; flex-shrink: 0; }
   .hb-g-n { font: 400 9px var(--hb-mono); color: var(--hb-ink-4); font-variant-numeric: tabular-nums; padding-right: 2px; }
   .hb-g-row .hb-icon-btn { width: 16px; height: 14px; }
-  .hb-g-row .hb-g-acts, .hb-g-row .hb-g-eye { display: none; }
-  .hb-g-row:hover .hb-g-acts { display: inline-flex; align-items: center; gap: 1px; }
-  .hb-g-row:hover .hb-g-eye, .hb-g-row .hb-g-eye.hb-g-keep { display: inline-flex; }
-  .hb-g-row:hover .hb-g-n { display: none; }
+  .hb-g-row .hb-g-eye { visibility: hidden; }
+  .hb-g-row:hover .hb-g-eye, .hb-g-row .hb-g-eye.hb-g-keep { visibility: visible; }
+  .hb-g-row .hb-g-acts { display: none; position: absolute; top: 0; bottom: 0; right: 17px; align-items: center; gap: 1px;
+    padding-left: 4px; background: var(--hb-hover); }
+  .hb-g-row .hb-g-acts:last-child { right: 0; }
+  .hb-g-row:hover .hb-g-acts { display: inline-flex; }
+  .hb-g-row[data-on] .hb-g-acts { background: var(--hb-chip-on); }
   .hb-g-head { gap: 8px; }
   .hb-g-head, .hb-g-head:hover { background: none; }
   .hb-g-head[role="button"] { cursor: pointer; }
@@ -250,6 +260,12 @@
     border-bottom: 1px solid var(--hb-panel-line); }
   .hb-prompt input { flex: 1 1 auto; min-width: 0; border: none; outline: none; background: transparent; font: 400 11.5px var(--hb-mono); color: var(--hb-ink-1); }
   .hb-prompt input::placeholder { color: var(--hb-ink-4); }
+  /* The same as a field inside a card's title line, about a third of it. */
+  .hb-prompt-inline { flex: 0 1 36%; min-width: 150px; min-height: 21px; margin-left: 6px; padding: 0 4px 0 7px; gap: 4px;
+    border: 1px solid var(--hb-field-line); border-radius: 2px; }
+  .hb-prompt-inline:hover { border-color: var(--hb-field-hover); }
+  .hb-prompt-inline:focus-within { border-color: var(--hb-field-focus); box-shadow: var(--hb-field-ring); }
+  .hb-prompt-inline input { font-size: 11px; }
   .hb-applied { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 5px 12px;
     border-bottom: 1px solid var(--hb-line); min-height: 26px; }
 
@@ -314,9 +330,9 @@
   .hb-lrow .nm { font: 400 10.5px var(--hb-sans); color: var(--hb-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .hb-lrow[data-dim] .id, .hb-lrow[data-dim] .nm { color: var(--hb-ink-4); }
   .hb-lrow .n { font: 400 9.5px var(--hb-mono); color: var(--hb-ink-3); font-variant-numeric: tabular-nums; }
-  .hb-lrow .acts { display: none; gap: 1px; align-items: center; }
-  .hb-lrow:hover .acts, .hb-lrow .acts[data-keep] { display: inline-flex; }
-  .hb-lrow:hover .n.yield { display: none; }
+  /* A row's controls are always laid out, in a column of fixed width: nothing appears or moves
+     under the pointer. */
+  .hb-lrow .acts { display: inline-flex; gap: 1px; align-items: center; justify-content: flex-end; min-width: 17px; }
   .hb-lrow .hb-icon-btn { width: 17px; height: 17px; }
   .hb-site { padding: 2px 0 6px 14px; margin-left: 3px; border-left: 1px solid var(--hb-line); display: flex; flex-direction: column; gap: 5px; }
   .hb-tools { display: flex; flex-direction: column; border: 1px solid var(--hb-field-line); border-radius: 2px; background: var(--hb-page); }
@@ -326,6 +342,12 @@
   .hb-splitter::after { content: ''; position: absolute; left: 50%; top: 3px; width: 28px; height: 2px; margin-left: -14px; border-radius: 1px;
     background: var(--hb-field-hover); opacity: .7; }
   .hb-splitter:hover::after, .hb-splitter[data-drag]::after { background: var(--hb-accent); opacity: 1; width: 44px; margin-left: -22px; }
+  /* The same between the side panel and the rest: a vertical edge to drag. */
+  .hb-splitter-v { flex: 0 0 8px; cursor: col-resize; position: relative; }
+  .hb-splitter-v::after { content: ''; position: absolute; top: 50%; left: 3px; height: 28px; width: 2px; margin-top: -14px; border-radius: 1px;
+    background: var(--hb-field-hover); opacity: .7; }
+  .hb-splitter-v:hover::after, .hb-splitter-v[data-resize-handle-state="drag"]::after { background: var(--hb-accent); opacity: 1;
+    height: 44px; margin-top: -22px; }
   .hb-cite { font: 400 10.5px/1.4 var(--hb-sans); color: var(--hb-ink-2); }
   .hb-cite small { display: block; font-size: 10px; color: var(--hb-ink-3); margin-top: 2px; }
   .hb-link { font: 400 9.5px var(--hb-mono); color: var(--hb-head-accent); }

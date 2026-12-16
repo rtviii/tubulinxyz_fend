@@ -11,11 +11,11 @@ import { RotateCcw, HelpCircle } from 'lucide-react';
 import { saliencePalette, type Category } from './canvas/schemes';
 
 const LEGEND_ORDER: Array<{ category: Category; label: string; desc: string }> = [
-  { category: 'consensus',    label: 'Consensus',    desc: 'Matches the most frequent residue in the column' },
-  { category: 'ambiguous',    label: 'Ambiguous',    desc: 'No residue exceeds 40% frequency: the column is too diverse' },
-  { category: 'common',       label: 'Common sub.',  desc: 'Differs from consensus but itself is frequent (>30%)' },
-  { category: 'conservative', label: 'Conservative', desc: 'Rare substitution, same biochemical group (similar chemistry)' },
-  { category: 'radical',      label: 'Radical',      desc: 'Rare substitution across biochemical groups (different chemistry)' },
+  { category: 'consensus',    label: 'Consensus',    desc: 'the most frequent residue' },
+  { category: 'ambiguous',    label: 'Ambiguous',    desc: 'no residue above 40%' },
+  { category: 'common',       label: 'Common sub.',  desc: 'a frequent substitution (above 30%)' },
+  { category: 'conservative', label: 'Conservative', desc: 'rare, same biochemical group' },
+  { category: 'radical',      label: 'Radical',      desc: 'rare, different group' },
 ];
 
 const BUILTIN_SCHEMES = [
@@ -147,7 +147,7 @@ export function MSAToolbar({
             ))}
           </div>
           <div className="mt-2 pt-1.5 border-t border-hb-line text-[10px] leading-[1.4] text-hb-ink-4">
-            Biochemical groups: hydrophobic (AVLIM), aromatic (FWY), small (GP), polar (STNQC), positive (KRH), negative (DE)
+            Groups: AVLIM · FWY · GP · STNQC · KRH · DE
           </div>
         </div>,
         document.body
@@ -161,7 +161,7 @@ export function MSAToolbar({
         onKeyDown={handleJumpToKey}
         className="hb-field hb-field-num"
         style={{ width: 74 }}
-        title="A position or a range (100-200), then Enter"
+        title="Position or range"
       />
       <button type="button" onClick={() => onJumpToRange(1, maxLength)} className="hb-btn hb-btn-sm">
         Full

@@ -24,7 +24,7 @@ export function RawFastaForm({ targetFamily, onClose }: RawFastaFormProps) {
     setError(null);
 
     if (!targetFamily) {
-      setError('No target family — open a chain in the monomer view first');
+      setError('Open a chain first');
       return;
     }
 
@@ -83,7 +83,7 @@ export function RawFastaForm({ targetFamily, onClose }: RawFastaFormProps) {
       </Row>
       <Row label="Sequence" top>
         <textarea
-          placeholder={`Paste FASTA (>header\\nSEQUENCE) or plain residue letters`}
+          placeholder="FASTA or residue letters"
           value={text}
           onChange={e => setText(e.target.value)}
           rows={12}
@@ -94,7 +94,7 @@ export function RawFastaForm({ targetFamily, onClose }: RawFastaFormProps) {
         />
       </Row>
       {isLoading && (
-        <div className="hb-note">aligning against the {targetFamily?.replace('tubulin_', '') ?? 'family'} reference</div>
+        <div className="hb-note">aligning</div>
       )}
       {error && <div className="hb-note" style={{ color: 'var(--hb-bad-ink)' }}>{error}</div>}
       <div className="flex gap-1.5 mt-1">

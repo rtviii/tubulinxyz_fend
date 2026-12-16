@@ -172,7 +172,19 @@ const injectedRtkApi = api
         query: (queryArg) => ({
           url: `/ligands/canonical-site/${queryArg.chemicalId}/${queryArg.family}`,
           params: {
-            contact: queryArg.contact,
+            kinds: queryArg.kinds,
+          },
+        }),
+        providesTags: ["Ligands"],
+      }),
+      getPositionContacts: build.query<
+        GetPositionContactsApiResponse,
+        GetPositionContactsApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/ligands/contacts/${queryArg.family}/${queryArg.masterIndex}`,
+          params: {
+            chemical_id: queryArg.chemicalId,
             kinds: queryArg.kinds,
           },
         }),
@@ -194,7 +206,6 @@ const injectedRtkApi = api
         query: (queryArg) => ({
           url: `/partners/canonical-site/${queryArg.mapFamily}/${queryArg.tubulinFamily}`,
           params: {
-            contact: queryArg.contact,
             kinds: queryArg.kinds,
           },
         }),
@@ -489,9 +500,17 @@ export type GetCanonicalBindingSiteApiResponse =
 export type GetCanonicalBindingSiteApiArg = {
   chemicalId: string;
   family: string;
-  /** shell: positions within 5A of the ligand. interacting: only positions that make a typed contact with it. */
-  contact?: "shell" | "interacting";
-  /** With contact=interacting, the kinds of contact that count (default: any). One or more of: hydrogen_bond, weak_hydrogen_bond, ionic, cation_pi, pi_stacking, halogen_bond, hydrophobic, metal_coordination, water_bridge, covalent. */
+  /** Count only these kinds of contact (default: any). One or more of: hydrogen_bond, weak_hydrogen_bond, ionic, cation_pi, pi_stacking, halogen_bond, hydrophobic, metal_coordination, water_bridge, covalent. */
+  kinds?: string[] | null;
+};
+export type GetPositionContactsApiResponse =
+  /** status 200 Successful Response */ PositionContacts;
+export type GetPositionContactsApiArg = {
+  family: string;
+  masterIndex: number;
+  /** Only this compound; returned even when it never contacts the position. */
+  chemicalId?: string | null;
+  /** Count only these kinds of contact (default: any). One or more of: hydrogen_bond, weak_hydrogen_bond, ionic, cation_pi, pi_stacking, halogen_bond, hydrophobic, metal_coordination, water_bridge, covalent. */
   kinds?: string[] | null;
 };
 export type GetPolymerLigandNeighborhoodsApiResponse =
@@ -505,9 +524,7 @@ export type GetPartnerCanonicalSiteApiResponse =
 export type GetPartnerCanonicalSiteApiArg = {
   mapFamily: string;
   tubulinFamily: string;
-  /** shell: tubulin positions within 5A of the MAP. interacting: only positions that make a typed contact with it. */
-  contact?: "shell" | "interacting";
-  /** With contact=interacting, the kinds of contact that count (default: any). One or more of: hydrogen_bond, weak_hydrogen_bond, ionic, cation_pi, pi_stacking, halogen_bond, hydrophobic, metal_coordination, water_bridge, covalent. */
+  /** Count only these kinds of contact (default: any). One or more of: hydrogen_bond, weak_hydrogen_bond, ionic, cation_pi, pi_stacking, halogen_bond, hydrophobic, metal_coordination, water_bridge, covalent. */
   kinds?: string[] | null;
 };
 export type AlignSequenceApiResponse =
@@ -1006,9 +1023,30 @@ export type CanonicalBindingSite = {
   chemical_name?: string | null;
   family: string;
   structure_count: number;
-  contact?: string;
-  typed_structure_count?: number;
   residues: CanonicalBindingSiteResidue[];
+};
+export type PositionContactEntry = {
+  rcsb_id: string;
+  auth_asym_id: string;
+  auth_seq_id: number;
+  comp_id: string;
+  interactions: string[];
+};
+export type CompoundPositionContacts = {
+  chemical_id: string;
+  chemical_name?: string | null;
+  structure_count: number;
+  contact_count: number;
+  frequency: number;
+  interactions?: {
+    [key: string]: number;
+  };
+  entries?: PositionContactEntry[];
+};
+export type PositionContacts = {
+  family: string;
+  master_index: number;
+  compounds: CompoundPositionContacts[];
 };
 export type LigandNeighborhood = {
   ligand_id: string;
@@ -1030,8 +1068,6 @@ export type CanonicalPartnerSite = {
   map_family: string;
   tubulin_family: string;
   structure_count: number;
-  contact?: string;
-  typed_structure_count?: number;
   residues: CanonicalBindingSiteResidue[];
 };
 export type Annotation = {
@@ -1177,10 +1213,12 @@ export type BindingContactFilterSpec = {
   chemical_ids: string[];
   /** Restrict to specific PDB ids */
   structure_ids?: string[] | null;
-  /** shell: every residue within 5A of the ligand. interacting: only residues that make a typed contact with it (hydrogen bond, hydrophobic, ionic, pi, halogen, metal, water bridge, covalent). */
-  contact?: "shell" | "interacting";
+  /** Count only these kinds of contact (default: any): hydrogen_bond, weak_hydrogen_bond, ionic, cation_pi, pi_stacking, halogen_bond, hydrophobic, metal_coordination, water_bridge, covalent. */
+  contact_kinds?: string[] | null;
   /** Restrict to an explicit set of master indices. Only contacts at these positions are returned (post-filter on parsed residues_json). */
   positions?: number[] | null;
+  /** Drop positions in contact in less than this share of the entries the compounds contact the family in. 0 keeps every position. Not applied when `positions` is given. */
+  min_frequency?: number;
 };
 export type ModificationFilterSpec = {
   kind?: "modifications";
@@ -1573,6 +1611,7 @@ export const {
   useListLigandsQuery,
   useListLigandOptionsQuery,
   useGetCanonicalBindingSiteQuery,
+  useGetPositionContactsQuery,
   useGetPolymerLigandNeighborhoodsQuery,
   useGetPartnerCanonicalSiteQuery,
   useAlignSequenceMutation,

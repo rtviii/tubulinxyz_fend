@@ -32,6 +32,10 @@ export const IconCube = ({ size = 15, ...p }: IconProps) => (
 export const IconSequence = ({ size = 15, ...p }: IconProps) => (
   <svg {...base(size, p)}><path d="M2 4h11M2 7.5h11M2 11h11" /><path d="M5 2.5v10" strokeWidth="1" /></svg>
 );
+/** A page with its left panel marked: show or hide the side panel. */
+export const IconSidePanel = ({ size = 15, ...p }: IconProps) => (
+  <svg {...base(size, p)}><rect x="2" y="2.5" width="11" height="10" rx=".8" /><path d="M6 2.5v10" /></svg>
+);
 export const IconExport = ({ size = 15, ...p }: IconProps) => (
   <svg {...base(size, p)}><path d="M7.5 2v7.5M4.5 6.5l3 3 3-3M2.5 12.5h10" /></svg>
 );

@@ -116,6 +116,14 @@ export const molstarInstancesSlice = createSlice({
       state.instances[instanceId].userLigandVisibility[componentKey] = visible;
     },
 
+    clearUserLigandVisibility: (
+      state,
+      action: PayloadAction<{ instanceId: MolstarInstanceId; componentKey: string }>
+    ) => {
+      const { instanceId, componentKey } = action.payload;
+      delete state.instances[instanceId].userLigandVisibility[componentKey];
+    },
+
     setComponentHovered: (
       state,
       action: PayloadAction<{ instanceId: MolstarInstanceId; componentKey: string; hovered: boolean }>
@@ -218,6 +226,7 @@ export const {
   registerComponents,
   setComponentVisibility,
   setUserLigandVisibility,
+  clearUserLigandVisibility,
   setComponentHovered,
   setActiveColorscheme,
   setViewMode,

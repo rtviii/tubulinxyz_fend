@@ -288,7 +288,7 @@ export function AddTrackDialog({ family, onClose }: AddTrackDialogProps) {
               <input
                 value={phenotype}
                 onChange={e => setPhenotype(e.target.value)}
-                placeholder='a phrase from the data, e.g. "fibrosis of the extraocular"'
+                placeholder="a phrase from the data"
                 className="hb-field w-full"
               />
               <Row label="Try" top>
@@ -301,7 +301,6 @@ export function AddTrackDialog({ family, onClose }: AddTrackDialogProps) {
                       onClick={() => setPhenotype(phrase)}
                       className="hb-tag hb-tag-pick normal-case"
                       data-on={phenotype === phrase ? '' : undefined}
-                      title={`Set the phenotype search to: ${phrase}`}
                     >
                       {phrase}
                     </button>
@@ -316,14 +315,14 @@ export function AddTrackDialog({ family, onClose }: AddTrackDialogProps) {
                 <Check
                   checked={sourceStructural}
                   onChange={setSourceStructural}
-                  title="Substitutions detected from the multiple-sequence alignment of structural data"
+                  title="From the structures"
                 >
                   structural
                 </Check>
                 <Check
                   checked={sourceLiterature}
                   onChange={setSourceLiterature}
-                  title="Literature-curated variants from Morrissette's Tubulin Database (carries phenotype text)"
+                  title="The Tubulin Database"
                   className="ml-2"
                 >
                   literature
@@ -366,7 +365,7 @@ export function AddTrackDialog({ family, onClose }: AddTrackDialogProps) {
               </Row>
               {selectedTaxIds.length > 0 && speciesNames.length === 0 && (
                 <div className="hb-note" style={{ color: 'var(--hb-bad-ink)' }}>
-                  the chosen taxa map to no variant species text (see roadmap: variant tax_id re-ingestion)
+                  no variants for these taxa
                 </div>
               )}
               <Row label="Position">
@@ -405,7 +404,6 @@ export function AddTrackDialog({ family, onClose }: AddTrackDialogProps) {
                   value={labelOverride}
                   onChange={e => setLabelOverride(e.target.value)}
                   placeholder={autoLabel}
-                  title={`Left empty, the track is named: ${autoLabel}`}
                   className="hb-field flex-1"
                 />
               </Row>
@@ -450,16 +448,16 @@ export function AddTrackDialog({ family, onClose }: AddTrackDialogProps) {
             </div>
 
             <div className="hb-scroll">
-              <table className="hb-tt" title="Each row is one matching master alignment column">
+              <table className="hb-tt">
                 <colgroup>
                   {RESULT_COLUMNS.map((w, i) => <col key={i} style={w ? { width: w } : undefined} />)}
                 </colgroup>
                 <thead>
                   <tr>
-                    <th title="Master alignment column (1-based)">Position</th>
-                    <th title="Wild-type to observed amino acid">Mutation</th>
-                    <th className="n" title="Number of records contributing to this column">N</th>
-                    <th title="Provenance of the contributing record(s)">Source</th>
+                    <th>Position</th>
+                    <th>Mutation</th>
+                    <th className="n" title="Records">N</th>
+                    <th>Source</th>
                     <th>Phenotype / notes</th>
                     <th>UniProt</th>
                     <th>Species</th>
@@ -480,14 +478,13 @@ export function AddTrackDialog({ family, onClose }: AddTrackDialogProps) {
                       <tr
                         key={p.master_index}
                         style={{ cursor: 'default' }}
-                        title={`Master column ${p.master_index} · ${p.match_count} contributing record${p.match_count === 1 ? '' : 's'}${isPositionOnly ? ' · position-only annotation (wild-type = observed)' : ''}`}
                       >
                         <td className="id">{p.master_index}</td>
                         <td>
                           {isPositionOnly ? (
                             <span
                               className="inline-flex items-center gap-1"
-                              title="Position-only annotation: residue identity at this column is recorded without a substitution. Common for correlation notes in Morrissette's data."
+                              title="Position only, no substitution"
                             >
                               {wt}
                               <span className="hb-tag">pos</span>
@@ -511,7 +508,7 @@ export function AddTrackDialog({ family, onClose }: AddTrackDialogProps) {
                 </tbody>
               </table>
               {results.kind === 'ok' && results.positions.length === 0 && (
-                <div className="hb-note px-3 py-3">no master columns match; loosen the filter</div>
+                <div className="hb-note px-3 py-3">nothing matches</div>
               )}
             </div>
           </div>
@@ -519,7 +516,7 @@ export function AddTrackDialog({ family, onClose }: AddTrackDialogProps) {
 
         {/* Foot line */}
         <div className="hb-foot-line" style={{ minHeight: 34 }}>
-          <span className="hb-label">will be named</span>
+          <span className="hb-label">Name</span>
           <span className="hb-val overflow-hidden text-ellipsis whitespace-nowrap min-w-0">{effectiveLabel}</span>
           <span className="flex-1" />
           <button type="button" onClick={onClose} className="hb-btn">Cancel</button>

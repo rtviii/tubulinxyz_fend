@@ -9,7 +9,12 @@
 import { useEffect, useMemo } from 'react';
 import { Color } from 'molstar/lib/mol-util/color';
 import { useAppDispatch, useAppSelector } from '@/store/store';
-import { clearAllConsensusSites, selectConsensusSites } from '@/store/slices/consensusSitesSlice';
+import {
+  RARE_CONTACT_FLOOR,
+  clearAllConsensusSites,
+  selectConsensusRareShownAll,
+  selectConsensusSites,
+} from '@/store/slices/consensusSitesSlice';
 import { selectLigandOverrides } from '@/store/slices/colorOverridesSlice';
 import { resolveLigandColor } from '@/lib/colors/annotationPaletteResolve';
 import { consensusRampHex } from '@/lib/colors/consensusRamp';
@@ -31,6 +36,7 @@ interface Options {
 export function useConsensusSitePaint({ loadedStructure, profile, isMonomerView, activeChainId, alignedStructures }: Options): PaintOverlay {
   const dispatch = useAppDispatch();
   const sitesByChem = useAppSelector(selectConsensusSites);
+  const rareShown = useAppSelector(selectConsensusRareShownAll);
   const ligandOverrides = useAppSelector(selectLigandOverrides);
   const positionMappings = useAppSelector(state => state.sequenceRegistry.positionMappings);
 
@@ -50,10 +56,12 @@ export function useConsensusSitePaint({ loadedStructure, profile, isMonomerView,
 
     for (const chemId of chemIds) {
       const base = resolveLigandColor(ligandOverrides, chemId);
-      keyParts.push(`${chemId}:${base}`);
+      // The paint follows the card's list: positions under the floor only when they are shown.
+      const withRare = !!rareShown[chemId];
+      keyParts.push(`${chemId}:${base}:${withRare ? 'all' : 'common'}`);
 
       for (const site of sitesByChem[chemId]) {
-        const colorAt = site.residues.map(r => ({
+        const colorAt = site.residues.filter(r => withRare || r.frequency >= RARE_CONTACT_FLOOR).map(r => ({
           masterIndex: r.masterIndex,
           color: Color(parseInt(consensusRampHex(base, r.frequency).slice(1), 16)),
         }));
@@ -97,5 +105,5 @@ export function useConsensusSitePaint({ loadedStructure, profile, isMonomerView,
     }
 
     return { primary, aligned, key: keyParts.join('|') };
-  }, [sitesByChem, ligandOverrides, positionMappings, profile, isMonomerView, activeChainId, alignedStructures]);
+  }, [sitesByChem, rareShown, ligandOverrides, positionMappings, profile, isMonomerView, activeChainId, alignedStructures]);
 }

@@ -48,8 +48,7 @@ export function AlignStructureForm({
 
     if (profileError) {
       setError(
-        'Could not fetch profile for ' + committedPdbId +
-        '. Make sure it has been ingested.'
+        'Could not load ' + committedPdbId
       );
       setLoading(false);
       setCommittedPdbId(null);
@@ -64,8 +63,7 @@ export function AlignStructureForm({
 
     if (!result) {
       setError(
-        `No alignment mapping found for chain ${chainId} in ${committedPdbId}. ` +
-        `The chain may not be a classified tubulin.`
+        `No alignment for ${committedPdbId}:${chainId}`
       );
     } else if (instance && targetChainId) {
       // Find the family from the source profile and restyle the aligned chain

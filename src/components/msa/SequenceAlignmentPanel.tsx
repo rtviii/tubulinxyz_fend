@@ -1053,7 +1053,7 @@ const ResidueReadout = forwardRef<ReadoutHandle, { selected: SelectedResidue | n
       : null);
 
     if (!shown) {
-      return <span className="hb-readout"><span className="q">hover a residue</span></span>;
+      return <span className="hb-readout" />;
     }
 
     const letter = shown.residueLetter.toUpperCase();

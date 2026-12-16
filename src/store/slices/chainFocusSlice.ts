@@ -8,12 +8,16 @@ interface ChainFocusState {
   // Set while the user hovers an "expert-mode" action icon in the sidebar so
   // the pill's Expert Mode button can highlight in sympathy.
   expertHintActive: boolean;
+  // The structure workspace's side panel (the Structure panel) is shown. The rail's button
+  // and a drag of the panel's edge both change it.
+  sidePanelOpen: boolean;
 }
 
 const initialState: ChainFocusState = {
   hoveredChainKey: null,
   selectedChainKey: null,
   expertHintActive: false,
+  sidePanelOpen: true,
 };
 
 export const chainFocusSlice = createSlice({
@@ -33,7 +37,10 @@ export const chainFocusSlice = createSlice({
     setExpertHintActive: (state, action: PayloadAction<boolean>) => {
       state.expertHintActive = action.payload;
     },
-    clearFocus: () => initialState,
+    setSidePanelOpen: (state, action: PayloadAction<boolean>) => {
+      state.sidePanelOpen = action.payload;
+    },
+    clearFocus: state => ({ ...initialState, sidePanelOpen: state.sidePanelOpen }),
   },
 });
 
@@ -42,6 +49,7 @@ export const {
   setSelectedChain,
   toggleSelectedChain,
   setExpertHintActive,
+  setSidePanelOpen,
   clearFocus,
 } = chainFocusSlice.actions;
 
@@ -53,5 +61,8 @@ export const selectSelectedChainKey = (state: RootState) =>
 
 export const selectExpertHintActive = (state: RootState) =>
   state.chainFocus.expertHintActive;
+
+export const selectSidePanelOpen = (state: RootState) =>
+  state.chainFocus.sidePanelOpen;
 
 export default chainFocusSlice.reducer;

@@ -7,19 +7,32 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-/** A section head, the Rule ladder: title, a hairline to the far edge, meta. */
+/** A section head, the Rule ladder: title, a hairline to the far edge, meta. With `onToggle`
+ *  the head opens and closes its section, and a caret before the title shows which. */
 export function SectionHead({
   title,
   meta,
   children,
+  open,
+  onToggle,
 }: {
   title: React.ReactNode;
   meta?: React.ReactNode;
   /** Controls set after the rule, before the meta. */
   children?: React.ReactNode;
+  open?: boolean;
+  onToggle?: () => void;
 }) {
   return (
-    <div className="hb-sec-head">
+    <div
+      className="hb-sec-head"
+      role={onToggle ? 'button' : undefined}
+      aria-expanded={onToggle ? !!open : undefined}
+      tabIndex={onToggle ? 0 : undefined}
+      onClick={onToggle}
+      onKeyDown={onToggle ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); } } : undefined}
+    >
+      {onToggle && <span className="hb-sec-caret" data-open={open ? '' : undefined} aria-hidden />}
       <span className="hb-sec-title">{title}</span>
       <span className="hb-sec-rule" />
       {children}

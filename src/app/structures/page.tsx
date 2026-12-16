@@ -304,7 +304,7 @@ function StructureCataloguePageInner() {
             />
           </div>
 
-          <PromptLine placeholder="ask about structures, ligands, mutations...   e.g. taxol-bound human structures under 3 A" />
+          <PromptLine placeholder="ask about structures, ligands, mutations..." />
 
           <div className="hb-applied">
             {applied.length === 0 ? (

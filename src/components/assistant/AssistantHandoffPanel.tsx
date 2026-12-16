@@ -1,16 +1,16 @@
 'use client';
 
-// Persistent, closeable summary of the assistant handoff that brought the user
-// to this structure page. Replaces the old auto-dismiss toast: it prefaces the
-// question the user typed, lists the actions that were taken, and exposes the
-// raw llm/database exchange (tool trace + data + queries) as openable JSON.
+// Summary of the assistant handoff that brought the user to this structure
+// page: the question the user typed, the actions that were taken, and the raw
+// llm/database exchange (tool trace + data + queries) as openable JSON. It is
+// shown in the prompt's pop-up on the structure page.
 //
 // Reads the assistantHandoff slice (set just before router.push on the source
 // page) and only renders when the handoff targets the currently loaded
 // structure. No LLM call — everything is built from the captured response.
 
-import { useEffect, useMemo, useState } from 'react';
-import { X, ChevronRight, MessageSquare } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { X, ChevronRight } from 'lucide-react';
 import { useAppSelector } from '@/store/store';
 import { selectAssistantHandoff } from '@/store/slices/assistantHandoffSlice';
 import { summarizeCardLines } from './cardSummary';
@@ -20,22 +20,22 @@ function eqId(a?: string | null, b?: string | null): boolean {
   return !!a && !!b && a.toUpperCase() === b.toUpperCase();
 }
 
+/** True when a handoff was built for the structure now loaded, so there is a summary to show. */
+export function useHandoffHere(loadedStructure: string | null): boolean {
+  const handoff = useAppSelector(selectAssistantHandoff);
+  return !!handoff.card && eqId(handoff.rcsbId, loadedStructure);
+}
+
 export function AssistantHandoffPanel({
   loadedStructure,
-  yieldToLiveResponse = false,
+  onClose,
 }: {
   loadedStructure: string | null;
-  // When a live in-page assistant response is showing, collapse to the dot so
-  // the two don't compete for the bottom-right corner.
-  yieldToLiveResponse?: boolean;
+  onClose: () => void;
 }) {
   const handoff = useAppSelector(selectAssistantHandoff);
   const [showJson, setShowJson] = useState(false);
   const [copied, setCopied] = useState(false);
-  // Closing collapses to a small dot rather than disappearing — re-openable.
-  const [collapsed, setCollapsed] = useState(false);
-  // Re-expand whenever a fresh handoff arrives.
-  useEffect(() => { setCollapsed(false); }, [handoff.nonce]);
 
   const card = handoff.card;
 
@@ -78,24 +78,6 @@ export function AssistantHandoffPanel({
   if (!card) return null;
   if (!eqId(handoff.rcsbId, loadedStructure)) return null;
 
-  // Collapsed (by the user, or yielding to a live response): a small re-openable
-  // dot instead of vanishing. While yielding, clicking can't expand it — the
-  // live response owns the corner until dismissed.
-  if (collapsed || yieldToLiveResponse) {
-    return (
-      <button
-        type="button"
-        onClick={() => { if (!yieldToLiveResponse) setCollapsed(false); }}
-        title="Show what your question did here"
-        aria-label="Show what your question did here"
-        className="hb-pop pointer-events-auto flex items-center justify-center"
-        style={{ width: 26, height: 20, cursor: yieldToLiveResponse ? 'default' : 'pointer' }}
-      >
-        <MessageSquare size={11} strokeWidth={1.5} className="text-hb-accent" />
-      </button>
-    );
-  }
-
   const copyJson = async () => {
     try {
       await navigator.clipboard.writeText(exchangeText);
@@ -115,7 +97,7 @@ export function AssistantHandoffPanel({
             <span className="hb-sec-title">Applied on arrival</span>
             <span className="hb-sec-rule" />
             {actionLines.length > 0 && <span className="hb-sec-meta">{actionLines.length}</span>}
-            <button type="button" onClick={() => setCollapsed(true)} className="hb-icon-btn" aria-label="Minimize" title="Minimize">
+            <button type="button" onClick={onClose} className="hb-icon-btn" aria-label="Close" title="Close">
               <X size={12} strokeWidth={1.5} />
             </button>
           </div>

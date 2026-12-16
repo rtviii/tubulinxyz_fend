@@ -125,15 +125,13 @@ function AnnotationInfo() {
                 <Popover anchor={ref.current} onClose={() => setOpen(false)} width={288} align="right" className="px-[11px] pt-2 pb-2.5 flex flex-col gap-2">
                     <SectionHead title="Annotations" />
                     <p className="m-0 text-[10.5px] leading-[1.45]">
-                        <b className="font-semibold text-hb-ink-1">Structural annotations</b> are sequence variants found by aligning
-                        each chain against its family consensus (<a href="/msa/tubulin_alpha" className="hb-link">{"α"}</a>,{" "}
-                        <a href="/msa/tubulin_beta" className="hb-link">{"β"}</a>). They are real sequence differences seen in
-                        resolved PDB structures, and they are what these filters search.
+                        <b className="font-semibold text-hb-ink-1">Structural</b>: differences from the family consensus
+                        (<a href="/msa/tubulin_alpha" className="hb-link">{"α"}</a>,{" "}
+                        <a href="/msa/tubulin_beta" className="hb-link">{"β"}</a>), per chain. Filtered here.
                     </p>
                     <p className="m-0 text-[10.5px] leading-[1.45]">
-                        <b className="font-semibold text-hb-ink-1">Literature annotations</b> are curated mutations and PTMs from
-                        published studies (<a href="https://doi.org/10.1083/jcb.202311021" target="_blank" rel="noopener noreferrer" className="hb-link">Galvin et al., 2024</a>).
-                        They belong to tubulin families, not to single structures, and show in the chain viewer.
+                        <b className="font-semibold text-hb-ink-1">Literature</b>: curated mutations and PTMs, per family
+                        (<a href="https://doi.org/10.1083/jcb.202311021" target="_blank" rel="noopener noreferrer" className="hb-link">Galvin et al., 2024</a>).
                     </p>
                 </Popover>
             )}

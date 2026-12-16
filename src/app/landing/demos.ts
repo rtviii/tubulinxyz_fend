@@ -315,7 +315,7 @@ async function showGdpGtp(ctx: LandingDemoContext): Promise<DemoResult> {
     },
     explanation: {
       title: 'Nucleotide binding',
-      body: 'Each tubulin monomer binds one guanine nucleotide. Hover residues to see contacts.',
+      body: 'Each tubulin monomer binds one guanine nucleotide.',
       target: 'heterodimer',
       tabs,
       chainColors: buildChainColors(getClassification(inst, 'landing_9mlf'), ['A', 'B']),
@@ -401,7 +401,7 @@ async function showTaxol(ctx: LandingDemoContext): Promise<DemoResult> {
 
     const tab: DemoTab = {
       label: target.ligand_id ?? 'TA1',
-      description: `Taxane site as observed in ${TAXOL_REF.rcsbId} (${ligandName}-bound β-tubulin), mapped onto this dimer's β-tubulin. ${pocketResidues.length} pocket residues — 9MLF itself has no taxol bound.`,
+      description: `${pocketResidues.length} residues in contact with ${ligandName} in ${TAXOL_REF.rcsbId}, mapped onto this dimer's β-tubulin.`,
       color: TAXOL_HEX,
       pocketResidues,
     };
@@ -415,7 +415,7 @@ async function showTaxol(ctx: LandingDemoContext): Promise<DemoResult> {
       },
       explanation: {
         title: `${ligandName} binding pocket`,
-        body: `The taxane site stabilizes lateral contacts in the microtubule lattice. Residues mapped from ${TAXOL_REF.rcsbId}; hover to highlight, click to focus.`,
+        body: 'The taxane site stabilizes lateral contacts in the microtubule lattice.',
         target: 'heterodimer',
         tabs: [tab],
         chainColors: buildChainColors(getClassification(inst, 'landing_9mlf'), ['A', 'B']),
@@ -536,7 +536,7 @@ async function showIntraDimerContacts(ctx: LandingDemoContext): Promise<DemoResu
     },
     explanation: {
       title: 'Intra-dimer interface',
-      body: 'Non-covalent bonds at the alpha-beta contact surface holding the heterodimer together. Hover to inspect, click to focus.',
+      body: 'Non-covalent bonds at the alpha-beta contact surface holding the heterodimer together.',
       target: 'heterodimer',
       bondPairs: bonds.pairs,
       chainColors: buildChainColors(classification, ['A', 'B']),
@@ -675,7 +675,7 @@ async function showInterDimerContacts(ctx: LandingDemoContext): Promise<DemoResu
     },
     explanation: {
       title: 'Inter-dimer contacts',
-      body: 'Longitudinal bonds between adjacent dimers in the protofilament. These hold the microtubule lattice together. Hover to inspect, click to focus.',
+      body: 'Longitudinal bonds between adjacent dimers in the protofilament.',
       target: 'lattice',
       bondPairs: allPairs,
       chainColors: buildChainColors(classification, chainIds),

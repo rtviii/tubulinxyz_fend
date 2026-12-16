@@ -321,7 +321,7 @@ export function MSALabels({
               swatches = paint.kind === 'flat' ? (
                 <span className="hb-sw" style={{ backgroundColor: paint.color }} title={`Track paint: ${paint.color}`} />
               ) : paint.kind === 'byCount' ? (
-                <span className="inline-flex items-center gap-px flex-shrink-0" title="Shaded by the number of records at each position: pale = few, dark = many">
+                <span className="inline-flex items-center gap-px flex-shrink-0" title="Shaded by the number of records">
                   {COUNT_RAMP.map(c => (
                     <span key={c} className="inline-block w-[3px] h-[7px] rounded-[1px]" style={{ backgroundColor: c }} />
                   ))}
@@ -388,7 +388,7 @@ export function MSALabels({
                 data-on={isTrackHovered ? '' : undefined}
                 data-dim={!layerActive || !familyLoaded ? '' : undefined}
                 style={{ height: rowHeight }}
-                title={`${seq.layerLabel ?? seq.name}${familyLoaded ? '' : ' (its family is not in this alignment)'}`}
+                title={`${seq.layerLabel ?? seq.name}${familyLoaded ? '' : ' (family not loaded)'}`}
               >
                 {swatches}
                 <span className="hb-g-sub">{keepGreek(kindLabel)}</span>
@@ -477,7 +477,7 @@ export function MSALabels({
                       data-open={isExpanded ? '' : undefined}
                       onMouseDown={stop}
                       onClick={(e) => { e.stopPropagation(); onToggleExpand(seq.id); }}
-                      title={isExpanded ? 'Fold its tracks' : 'Unfold its tracks (variants, ligand sites, PTMs)'}
+                      title={isExpanded ? 'Fold its tracks' : 'Unfold its tracks'}
                     >
                       {'▶'}
                     </button>

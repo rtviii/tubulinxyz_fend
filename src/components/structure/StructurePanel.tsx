@@ -6,12 +6,13 @@
 // LigandPillToolbox): every action those offered is a row here. Chrome is hb-lrow / hb-site in
 // globals.css.
 //
-// A row reads: a pip or swatch keyed to what Mol* draws, an id, a name, a count; on hover the
-// count yields to the row's actions. A row's detail (a ligand's binding site, a chain's
-// interface) opens under it, indented on a hairline, instead of floating over the viewport.
+// A row reads: a pip or swatch keyed to what Mol* draws, an id, a name, a count, and at most an
+// eye. Nothing in a row appears or moves under the pointer. A click opens the row: its detail
+// and its other actions, named in words (a ligand's binding site, a chain's links), sit under
+// it, indented on a hairline, instead of floating over the viewport.
 
-import { useCallback, useMemo, useState } from 'react';
-import { ArrowUpRight, Layers as LayersIcon, Tag as TagIcon, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { X } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '@/store/store';
 import {
   clearChain,
@@ -30,7 +31,7 @@ import {
   setLigandColorOverride,
   clearLigandColorOverride,
 } from '@/store/slices/colorOverridesSlice';
-import { clearConsensusSites, selectConsensusContactFor, selectConsensusSitesFor, setConsensusSites, type ConsensusContact } from '@/store/slices/consensusSitesSlice';
+import { clearConsensusSites, selectConsensusSitesFor, setConsensusSites } from '@/store/slices/consensusSitesSlice';
 import { tubxz_api } from '@/store/tubxz_api';
 import { ColorSwatchPicker } from '@/components/ui/ColorSwatchPicker';
 import { getGhostHexForFamily, getHexForFamily, LIGAND_IGNORE_IDS } from '@/components/molstar/colors/palette';
@@ -40,7 +41,7 @@ import type { MolstarInstance } from '@/components/molstar/services/MolstarInsta
 import type { AlignedStructure, PolymerComponent } from '@/components/molstar/core/types';
 import type { MSAHandle } from '@/components/msa/types';
 import { Busy, SectionHead } from '@/components/harbor/controls';
-import { IconEntry, IconEye, IconEyeOff, IconSequence, IconTarget } from '@/components/harbor/icons';
+import { IconEntry, IconEye, IconEyeOff } from '@/components/harbor/icons';
 import { PdbQuickPicker } from './PdbQuickPicker';
 import { BindingSiteCard, type ActiveBindingSite } from './BindingSiteCard';
 import { ChainInterfaceCard, type ActiveChainInterface } from './ChainInterfaceCard';
@@ -69,7 +70,7 @@ interface StructurePanelProps {
   onOpenAlignDialog: () => void;
 }
 
-const NO_ALIGN_TIP = 'No alignment for this family yet: its sequence and expert view are unavailable';
+const NO_ALIGN_TIP = 'No alignment for this family';
 const CHAINS_SHOWN = 14;
 const VARIANTS_SHOWN = 48;
 // MSA padding, in columns, around what a row points the sequence view at.
@@ -110,6 +111,15 @@ export function StructurePanel({
   onOpenAlignDialog,
 }: StructurePanelProps) {
   const [allChains, setAllChains] = useState(false);
+  // Easy mode: the chain row whose actions are open (one at a time).
+  const [openChainId, setOpenChainId] = useState<string | null>(null);
+  // Ligands: open in easy mode, collapsed in expert mode until asked for.
+  const [ligandsOpen, setLigandsOpen] = useState({ easy: true, expert: false });
+  const ligandsMode = isMonomerView ? 'expert' : 'easy';
+  // A binding site opened from elsewhere (the assistant, a link) must not hide in a closed section.
+  useEffect(() => {
+    if (activeBindingSite) setLigandsOpen(prev => (prev.expert ? prev : { ...prev, expert: true }));
+  }, [activeBindingSite]);
 
   // Ligands in scope: the active chain's in expert mode, the whole structure's in easy mode.
   const activeChainKey = isMonomerView && loadedStructure && activeChainId ? makeChainKey(loadedStructure, activeChainId) : null;
@@ -132,21 +142,23 @@ export function StructurePanel({
   const authors = formatAuthors(profile?.citation_rcsb_authors);
 
   return (
-    <aside className="hb-card h-full" style={{ flex: '0 0 278px' }}>
+    <aside className="hb-card h-full w-full">
       <div className="hb-view-head">
         <IconEntry size={14} />
         <span className="hb-view-title">{loadedStructure ?? '—'}</span>
-        {organism && <span className="hb-view-meta" style={{ font: 'italic 400 11px var(--hb-sans)' }}>{organism}</span>}
+        {organism && (
+          <span className="hb-view-meta min-w-0 truncate" style={{ font: 'italic 400 11px var(--hb-sans)' }}>{organism}</span>
+        )}
         <span className="flex-1" />
         <PdbQuickPicker currentPdbId={loadedStructure} />
         {loadedStructure && (
-          <a className="hb-tag hb-tag-pick" href={`https://www.rcsb.org/structure/${loadedStructure}`} target="_blank" rel="noopener noreferrer" title="Open at RCSB">
+          <a className="hb-tag hb-tag-pick flex-shrink-0" href={`https://www.rcsb.org/structure/${loadedStructure}`} target="_blank" rel="noopener noreferrer" title="Open at RCSB">
             RCSB
           </a>
         )}
       </div>
 
-      <div className="hb-scroll" style={{ padding: '10px 12px 14px' }}>
+      <div className="hb-scroll" style={{ padding: '10px 12px 14px', overflowX: 'hidden' }}>
         {/* ── Entry ── */}
         <div className="hb-sec">
           <SectionHead title="Entry" meta={profile?.deposition_date?.slice(0, 10) ?? profile?.citation_year ?? undefined} />
@@ -170,7 +182,7 @@ export function StructurePanel({
                   {profile.citation_title}
                   {(authors || profile.citation_year) && <small>{[authors, profile.citation_year].filter(Boolean).join(' · ')}</small>}
                   {profile.citation_pdbx_doi && (
-                    <a className="hb-link" href={`https://doi.org/${profile.citation_pdbx_doi}`} target="_blank" rel="noopener noreferrer">
+                    <a className="hb-link break-all" href={`https://doi.org/${profile.citation_pdbx_doi}`} target="_blank" rel="noopener noreferrer">
                       doi:{profile.citation_pdbx_doi}
                     </a>
                   )}
@@ -178,7 +190,7 @@ export function StructurePanel({
               )}
             </>
           ) : (
-            <Busy label="loading the entry" />
+            <Busy label="loading" />
           )}
         </div>
 
@@ -194,6 +206,8 @@ export function StructurePanel({
                 instance={instance}
                 isMonomerView={isMonomerView}
                 isOn={chainId === (isMonomerView ? activeChainId : sequenceChainId)}
+                isOpen={isMonomerView ? chainId === activeChainId : chainId === openChainId}
+                onToggleOpen={() => setOpenChainId(prev => (prev === chainId ? null : chainId))}
                 onOpenSequence={onOpenChainSequence}
                 chainInterface={activeChainInterface?.chainId === chainId ? activeChainInterface : null}
                 onCloseChainInterface={onCloseChainInterface}
@@ -201,7 +215,7 @@ export function StructurePanel({
             ))}
             {chainRows.length > CHAINS_SHOWN && (
               <button type="button" className="hb-g-row hb-g-ghost" style={{ height: 21, paddingLeft: 0 }} onClick={() => setAllChains(v => !v)}>
-                {allChains ? 'show fewer' : `+ ${chainRows.length - CHAINS_SHOWN} more chains`}
+                {allChains ? 'fewer' : `+ ${chainRows.length - CHAINS_SHOWN}`}
               </button>
             )}
           </div>
@@ -209,35 +223,37 @@ export function StructurePanel({
 
         {/* ── Ligands ── */}
         <div className="hb-sec">
-          <SectionHead title="Ligands" meta={isMonomerView && activeChainId ? `chain ${activeChainId} · ${ligands.length}` : ligands.length} />
-          <div>
-            {ligands.map(lig => (
-              <LigandRow
-                key={lig.chemId}
-                lig={lig}
-                profile={profile}
-                activeChainId={isMonomerView ? activeChainId : null}
-                instance={instance}
-                msaRef={msaRef}
-                activeBindingSite={activeBindingSite}
-                onActivateBindingSite={onActivateBindingSite}
-                onDeactivateBindingSite={onDeactivateBindingSite}
-              />
-            ))}
-            {ligands.length === 0 && <span className="hb-unit">{isMonomerView ? 'none bound to this chain' : 'none besides nucleotides and ions'}</span>}
-          </div>
+          <SectionHead
+            title="Ligands"
+            meta={ligands.length}
+            open={ligandsOpen[ligandsMode]}
+            onToggle={() => setLigandsOpen(prev => ({ ...prev, [ligandsMode]: !prev[ligandsMode] }))}
+          />
+          {ligandsOpen[ligandsMode] && (
+            <div>
+              {ligands.map(lig => (
+                <LigandRow
+                  key={lig.chemId}
+                  lig={lig}
+                  profile={profile}
+                  activeChainId={isMonomerView ? activeChainId : null}
+                  instance={instance}
+                  msaRef={msaRef}
+                  activeBindingSite={activeBindingSite}
+                  onActivateBindingSite={onActivateBindingSite}
+                  onDeactivateBindingSite={onDeactivateBindingSite}
+                />
+              ))}
+              {ligands.length === 0 && <span className="hb-unit">none</span>}
+            </div>
+          )}
         </div>
 
         {/* ── Expert mode: the active chain's variants, and what is aligned to it ── */}
         {isMonomerView && loadedStructure && activeChainId && (
           <>
             <VariantsSection pdbId={loadedStructure} chainId={activeChainId} instance={instance} msaRef={msaRef} />
-            <AlignedSection
-              activeChainId={activeChainId}
-              alignedStructures={alignedStructures}
-              instance={instance}
-              onOpenAlignDialog={onOpenAlignDialog}
-            />
+            <AlignedSection alignedStructures={alignedStructures} instance={instance} onOpenAlignDialog={onOpenAlignDialog} />
           </>
         )}
       </div>
@@ -255,6 +271,8 @@ function ChainRow({
   instance,
   isMonomerView,
   isOn,
+  isOpen,
+  onToggleOpen,
   onOpenSequence,
   chainInterface,
   onCloseChainInterface,
@@ -264,6 +282,9 @@ function ChainRow({
   instance: MolstarInstance | null;
   isMonomerView: boolean;
   isOn: boolean;
+  /** Its links and actions are shown under the row. */
+  isOpen: boolean;
+  onToggleOpen: () => void;
   onOpenSequence?: (chainId: string) => void;
   chainInterface: ActiveChainInterface | null;
   onCloseChainInterface: () => Promise<void> | void;
@@ -275,30 +296,30 @@ function ChainRow({
   const name = familyDisplayName(group.family, entity?.pdbx_description ?? null);
   const isotype = entity && 'isotype' in entity ? entity.isotype : null;
   const uniprot = entity?.uniprot_accessions?.[0];
-  const title = [
-    entity?.pdbx_description,
-    entity?.src_organism_names?.[0],
-    isMonomerView ? (isOn ? 'the active chain' : alignable ? 'click: switch to this chain' : NO_ALIGN_TIP) : 'click: focus in 3D',
-  ].filter(Boolean).join(' · ');
+  const title = [entity?.pdbx_description, entity?.src_organism_names?.[0]].filter(Boolean).join(' · ');
 
-  // Expert mode: a row is the chain switch. Easy mode: a click points the camera at the chain.
+  // Expert mode: a row is the chain switch. Easy mode: a click points the camera at the chain
+  // and opens the row.
   const handleClick = () => {
     if (!instance) return;
     if (isMonomerView && alignable && !isOn) instance.switchMonomerChain(chainId);
     else instance.focusChain(chainId);
+    if (!isMonomerView) onToggleOpen();
   };
+
+  const hasDetail = isMonomerView ? !!uniprot : true;
 
   return (
     <>
       <div
         className="hb-lrow"
-        style={{ gridTemplateColumns: '6px minmax(14px, auto) minmax(0, 1fr) auto auto' }}
+        style={{ gridTemplateColumns: '6px minmax(14px, auto) minmax(0, 1fr) auto 17px' }}
         data-on={isOn ? '' : undefined}
         data-dim={!visible ? '' : undefined}
         onClick={handleClick}
         onMouseEnter={() => instance?.highlightChain(chainId, true)}
         onMouseLeave={() => instance?.highlightChain(chainId, false)}
-        title={title}
+        title={title || undefined}
       >
         <span className="hb-pip" style={group.family ? { background: getHexForFamily(group.family) } : undefined} />
         <span className="id">{chainId}</span>
@@ -306,49 +327,44 @@ function ChainRow({
           {name}
           {isotype && <span className="hb-tag ml-1 align-middle">{isotype}</span>}
         </span>
-        {entity?.sequence_length ? <span className="n yield">{entity.sequence_length} aa</span> : <span />}
-        <span className="acts" data-keep={!visible ? '' : undefined} onClick={e => e.stopPropagation()}>
-          {uniprot && (
-            <a className="hb-link mr-1" href={`https://www.uniprot.org/uniprot/${uniprot}`} target="_blank" rel="noopener noreferrer" title="Open at UniProt">
-              {uniprot}
-            </a>
-          )}
+        {entity?.sequence_length ? <span className="n">{entity.sequence_length} aa</span> : <span />}
+        <span className="acts" onClick={e => e.stopPropagation()}>
           {!isMonomerView && (
-            <button type="button" className="hb-icon-btn" onClick={() => instance?.setChainVisibility(chainId, !visible)} title={visible ? 'Hide in 3D' : 'Show in 3D'}>
+            <button type="button" className="hb-icon-btn" onClick={() => instance?.setChainVisibility(chainId, !visible)} title={visible ? 'Hide' : 'Show'}>
               {visible ? <IconEye size={12} /> : <IconEyeOff size={12} />}
-            </button>
-          )}
-          {isMonomerView && (
-            <button type="button" className="hb-icon-btn" onClick={() => instance?.focusChain(chainId)} title="Focus in 3D">
-              <IconTarget size={12} />
-            </button>
-          )}
-          {!isMonomerView && onOpenSequence && alignable && (
-            <button type="button" className="hb-icon-btn" onClick={() => onOpenSequence(chainId)} title="Open its sequence">
-              <IconSequence size={12} />
-            </button>
-          )}
-          {!isMonomerView && (
-            <button
-              type="button"
-              className="hb-icon-btn"
-              disabled={!alignable}
-              style={alignable ? undefined : { opacity: 0.35, cursor: 'default' }}
-              onClick={() => { if (alignable) instance?.enterMonomerView(chainId); }}
-              title={alignable ? 'Open in expert mode' : NO_ALIGN_TIP}
-            >
-              <ArrowUpRight size={12} strokeWidth={1.5} />
             </button>
           )}
         </span>
       </div>
+      {isOpen && hasDetail && (
+        <div className="hb-site" style={{ paddingTop: 3, paddingBottom: 5 }}>
+          <div className="hb-wrap" style={{ alignItems: 'center' }}>
+            {!isMonomerView && onOpenSequence && (
+              <button type="button" className="hb-tag hb-tag-pick" disabled={!alignable} style={alignable ? undefined : { opacity: 0.4, cursor: 'default' }} onClick={() => { if (alignable) onOpenSequence(chainId); }} title={alignable ? undefined : NO_ALIGN_TIP}>
+                Sequence
+              </button>
+            )}
+            {!isMonomerView && (
+              <button type="button" className="hb-tag hb-tag-pick" disabled={!alignable} style={alignable ? undefined : { opacity: 0.4, cursor: 'default' }} onClick={() => { if (alignable) instance?.enterMonomerView(chainId); }} title={alignable ? undefined : NO_ALIGN_TIP}>
+                Expert mode
+              </button>
+            )}
+            {uniprot && (
+              <a className="hb-link" href={`https://www.uniprot.org/uniprot/${uniprot}`} target="_blank" rel="noopener noreferrer" title="UniProt">
+                {uniprot}
+              </a>
+            )}
+          </div>
+        </div>
+      )}
       {chainInterface && <ChainInterfaceCard site={chainInterface} instance={instance} onClose={onCloseChainInterface} />}
     </>
   );
 }
 
 // ---------------------------------------------------------------------------
-// A ligand: one row per chemical id in scope. A click shows or hides its binding site.
+// A ligand: one row per chemical id in scope. A click opens it: its binding site in 3D and,
+// under the row, the residues in contact and the ligand's other actions.
 // ---------------------------------------------------------------------------
 
 function LigandRow({
@@ -424,10 +440,9 @@ function LigandRow({
     }
   }, [instance, focusSite, busy, isActive, lig, dispatch, msaRef, onActivateBindingSite, onDeactivateBindingSite]);
 
-  // The consensus site: this compound's binding site over every entry that contains it, per
-  // tubulin family it contacts here. Fetched on demand; the paint is useConsensusSitePaint's.
+  // The consensus site: where this compound makes typed contacts over every entry, per tubulin
+  // family it contacts here. Fetched on demand; the paint is useConsensusSitePaint's.
   const consensusSites = useAppSelector(state => selectConsensusSitesFor(state, lig.chemId));
-  const consensusContact = useAppSelector(state => selectConsensusContactFor(state, lig.chemId));
   const [consensusBusy, setConsensusBusy] = useState(false);
   const [fetchConsensusSite] = tubxz_api.endpoints.getCanonicalBindingSite.useLazyQuery();
   const contactedFamilies = useMemo(() => {
@@ -439,25 +454,24 @@ function LigandRow({
     return [...families].sort();
   }, [lig.sites, profile]);
 
-  // `contact`: every position within 5 A of the compound, or only those that make a typed
-  // contact with it. The card's switch calls this again with the other mode.
-  const loadConsensusSite = useCallback(async (contact: ConsensusContact) => {
+  const toggleConsensusSite = useCallback(async () => {
+    if (consensusSites) {
+      dispatch(clearConsensusSites(lig.chemId));
+      return;
+    }
     if (consensusBusy) return;
     setConsensusBusy(true);
     try {
       const fetched = await Promise.all(
         contactedFamilies.map(family =>
-          fetchConsensusSite({ chemicalId: lig.chemId, family, contact }, true).unwrap().catch(() => null),
+          fetchConsensusSite({ chemicalId: lig.chemId, family }, true).unwrap().catch(() => null),
         ),
       );
       dispatch(setConsensusSites({
         chemId: lig.chemId,
-        contact,
         sites: fetched.flatMap(site => site ? [{
           family: site.family,
-          contact,
           structureCount: site.structure_count,
-          typedCount: site.typed_structure_count ?? 0,
           residues: site.residues.map(r => ({
             masterIndex: r.master_index,
             count: r.count,
@@ -469,22 +483,17 @@ function LigandRow({
     } finally {
       setConsensusBusy(false);
     }
-  }, [consensusBusy, contactedFamilies, fetchConsensusSite, dispatch, lig.chemId]);
-
-  const toggleConsensusSite = useCallback(() => {
-    if (consensusSites) dispatch(clearConsensusSites(lig.chemId));
-    else void loadConsensusSite('shell');
-  }, [consensusSites, loadConsensusSite, dispatch, lig.chemId]);
+  }, [consensusSites, consensusBusy, contactedFamilies, fetchConsensusSite, dispatch, lig.chemId]);
 
   return (
     <>
       <div
         className="hb-lrow"
-        style={{ gridTemplateColumns: '7px minmax(30px, auto) minmax(0, 1fr) auto auto' }}
+        style={{ gridTemplateColumns: '7px minmax(30px, auto) minmax(0, 1fr) auto 17px' }}
         data-on={isActive ? '' : undefined}
         data-dim={!moleculeVisible ? '' : undefined}
         onClick={toggleBindingSite}
-        title={`${lig.ligandName || lig.chemId} · click: ${isActive ? 'hide' : 'show'} its binding site${focusSite ? ` on chain ${focusSite.site.ligandChain}` : ''}`}
+        title={lig.ligandName || lig.chemId}
       >
         <span onClick={e => e.stopPropagation()} className="inline-flex">
           <ColorSwatchPicker
@@ -492,55 +501,53 @@ function LigandRow({
             isOverridden={Boolean(colorOverride)}
             onChange={hex => dispatch(setLigandColorOverride({ key: lig.chemId, color: hex }))}
             onReset={() => dispatch(clearLigandColorOverride(lig.chemId))}
-            title={`Colour for ${lig.chemId}`}
+            title="Colour"
           >
             <span className="hb-sw" style={{ backgroundColor: lig.color }} />
           </ColorSwatchPicker>
         </span>
         <span className="id">{lig.chemId}</span>
         <span className="nm">{(lig.ligandName || '').toLowerCase()}</span>
-        <span className="n yield">{busy || consensusBusy ? '…' : `${lig.count} site${lig.count === 1 ? '' : 's'}`}</span>
-        <span className="acts" data-keep={!moleculeVisible ? '' : undefined} onClick={e => e.stopPropagation()}>
-          <button
-            type="button"
-            className="hb-icon-btn"
-            style={lig.anyAnnotationVisible ? { color: 'var(--hb-head-accent)' } : undefined}
-            onClick={() => dispatch(toggleAllLigandsByChemId(lig.chemId))}
-            title={lig.anyAnnotationVisible ? 'Stop colouring its contact residues' : 'Colour its contact residues'}
-          >
-            <TagIcon size={11} strokeWidth={1.5} />
-          </button>
-          {contactedFamilies.length > 0 && (
-            <button
-              type="button"
-              className="hb-icon-btn"
-              style={consensusSites ? { color: 'var(--hb-head-accent)' } : undefined}
-              onClick={toggleConsensusSite}
-              title={consensusSites
-                ? 'Hide its consensus site'
-                : `Show its consensus site: where ${lig.chemId} binds over every entry that contains it`}
-            >
-              <LayersIcon size={11} strokeWidth={1.5} />
-            </button>
-          )}
+        <span className="n">{busy || consensusBusy ? '…' : `${lig.count} site${lig.count === 1 ? '' : 's'}`}</span>
+        <span className="acts" onClick={e => e.stopPropagation()}>
           <button
             type="button"
             className="hb-icon-btn"
             onClick={() => { if (instance) for (const key of uniqueKeys) instance.setLigandVisibility(key, !moleculeVisible); }}
-            title={moleculeVisible ? 'Hide the molecule in 3D' : 'Show the molecule in 3D'}
+            title={moleculeVisible ? 'Hide' : 'Show'}
           >
             {moleculeVisible ? <IconEye size={12} /> : <IconEyeOff size={12} />}
           </button>
         </span>
       </div>
-      {isActive && activeBindingSite && <BindingSiteCard site={activeBindingSite} instance={instance} onClose={onDeactivateBindingSite} />}
+      {isActive && activeBindingSite && (
+        <BindingSiteCard key={activeBindingSite.uniqueKey} site={activeBindingSite} instance={instance} onClose={onDeactivateBindingSite}>
+          <button
+            type="button"
+            className="hb-tag hb-tag-pick"
+            data-on={lig.anyAnnotationVisible ? '' : undefined}
+            onClick={() => dispatch(toggleAllLigandsByChemId(lig.chemId))}
+            title="Colour in 3D and in the sequence"
+          >
+            Colour
+          </button>
+          {contactedFamilies.length > 0 && (
+            <button
+              type="button"
+              className="hb-tag hb-tag-pick"
+              data-on={consensusSites ? '' : undefined}
+              onClick={() => void toggleConsensusSite()}
+              title={`Where ${lig.chemId} binds across all entries`}
+            >
+              Consensus
+            </button>
+          )}
+        </BindingSiteCard>
+      )}
       {consensusSites && (
         <ConsensusSiteCard
           chemId={lig.chemId}
           sites={consensusSites}
-          contact={consensusContact}
-          busy={consensusBusy}
-          onContact={loadConsensusSite}
           msaRef={msaRef}
           onClose={() => dispatch(clearConsensusSites(lig.chemId))}
         />
@@ -568,9 +575,9 @@ function VariantsSection({
   const chainKey = makeChainKey(pdbId, chainId);
   const data = useAppSelector(state => selectChainData(state, chainKey));
   const painted = useAppSelector(state => selectChainEntry(state, chainKey)?.visibility.showVariants ?? false);
+  const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
-  // The variant the readout describes: the tag under the pointer, else the last one clicked.
-  const [hovered, setHovered] = useState<Variant | null>(null);
+  // The variant the readout describes: the last one clicked.
   const [picked, setPicked] = useState<Variant | null>(null);
 
   const { structural, literature, litByPosition } = useMemo(() => {
@@ -588,6 +595,7 @@ function VariantsSection({
     };
   }, [data]);
   const shown = all ? structural : structural.slice(0, VARIANTS_SHOWN);
+  const loaded = !!data && !data.ligandsOnly;
 
   // A variant tag points both views at its residue: the sequence window moves to its column and
   // pins it, the camera goes to it. A deletion has no residue in this chain, so only its column
@@ -603,32 +611,30 @@ function VariantsSection({
     instance?.focusResidue(chainId, v.authSeqId);
   };
 
-  const described = hovered ?? picked;
-
   return (
     <div className="hb-sec">
-      <SectionHead title="Variants" meta={`chain ${chainId}`} />
-      {data && !data.ligandsOnly ? (
+      <SectionHead title="Variants" meta={loaded ? structural.length : undefined} open={open} onToggle={() => setOpen(v => !v)} />
+      {open && (loaded ? (
         <>
-          <div className="hb-row" style={{ alignItems: 'baseline' }} title="Residues of this chain that differ from the consensus of its family alignment: substitutions, insertions and deletions">
+          <div className="hb-row">
             <span className="hb-label">Structural</span>
             <span className="hb-val">{structural.length}</span>
-            <span className="hb-unit flex-1">vs. the family consensus</span>
+            <span className="flex-1" />
             {structural.length > 0 && (
               <button
                 type="button"
-                className="hb-icon-btn self-center"
-                style={painted ? { color: 'var(--hb-head-accent)' } : undefined}
+                className="hb-tag hb-tag-pick"
+                data-on={painted ? '' : undefined}
                 onClick={() => dispatch(setVariantsVisible({ chainKey, visible: !painted }))}
-                title={painted ? 'Stop colouring the variant positions' : 'Colour the variant positions on the model and in the sequence'}
+                title="Colour in 3D and in the sequence"
               >
-                <TagIcon size={11} strokeWidth={1.5} />
+                Colour
               </button>
             )}
           </div>
           {structural.length > 0 && (
             <>
-              <div className="hb-wrap" onMouseLeave={() => setHovered(null)}>
+              <div className="hb-wrap">
                 {shown.map((v, i) => {
                   const known = litByPosition.get(v.masterIndex)?.length ?? 0;
                   return (
@@ -637,9 +643,8 @@ function VariantsSection({
                       type="button"
                       className="hb-tag hb-tag-pick"
                       data-on={picked === v ? '' : undefined}
-                      onMouseEnter={() => setHovered(v)}
                       onClick={() => pointAt(v)}
-                      title={variantTitle(v, known)}
+                      title={known > 0 ? `${known} in the literature` : undefined}
                     >
                       {known > 0 && <span className="hb-pip" style={{ background: 'var(--hb-head-accent)', width: 4, height: 4 }} />}
                       {variantName(v)}
@@ -647,33 +652,22 @@ function VariantsSection({
                   );
                 })}
                 {structural.length > VARIANTS_SHOWN && (
-                  <button
-                    type="button"
-                    className="hb-tag hb-tag-pick"
-                    style={{ borderStyle: 'dashed' }}
-                    onClick={() => setAll(v => !v)}
-                    title={all ? `Show only the first ${VARIANTS_SHOWN}` : `Show all ${structural.length} variants`}
-                  >
+                  <button type="button" className="hb-tag hb-tag-pick" style={{ borderStyle: 'dashed' }} onClick={() => setAll(v => !v)}>
                     {all ? 'fewer' : `+ ${structural.length - VARIANTS_SHOWN}`}
                   </button>
                 )}
               </div>
-              <VariantReadout variant={described} literature={described ? litByPosition.get(described.masterIndex) ?? [] : []} />
+              {picked && <VariantReadout variant={picked} literature={litByPosition.get(picked.masterIndex) ?? []} />}
             </>
           )}
-          <div
-            className="hb-row"
-            style={{ alignItems: 'baseline' }}
-            title="Substitutions reported in the literature for this tubulin family (the curated tubulin mutation database). A dot on a tag above marks a position that has such reports; right-click a residue in the sequence view for the full list at that position"
-          >
+          <div className="hb-row">
             <span className="hb-label">Literature</span>
             <span className="hb-val">{literature.toLocaleString()}</span>
-            <span className="hb-unit">reported for this family</span>
           </div>
         </>
       ) : (
-        <Busy label="loading annotations" />
-      )}
+        <Busy label="loading" />
+      ))}
     </div>
   );
 }
@@ -685,65 +679,41 @@ function variantName(v: Variant): string {
   return `${v.fromResidue || '–'}${v.authSeqId ?? v.masterIndex}${v.toResidue || 'Δ'}`;
 }
 
-function variantTitle(v: Variant, known: number): string {
-  return [
-    `${VARIANT_KIND[v.type] ?? v.type}: consensus ${v.fromResidue || 'gap'}, this chain ${v.toResidue || 'gap'}`,
-    v.authSeqId != null ? `residue ${v.authSeqId}, alignment column ${v.masterIndex}` : `alignment column ${v.masterIndex} (no residue in this chain)`,
-    known > 0 ? `${known} literature report${known === 1 ? '' : 's'} at this position` : 'no literature reports at this position',
-    'click: go to it',
-  ].join('\n');
-}
-
-/** What is known about one variant, in a fixed place under the tags (it does not follow the
- *  pointer): what changed and where, then what the literature reports at the same position. */
-function VariantReadout({ variant: v, literature }: { variant: Variant | null; literature: Variant[] }) {
-  if (!v) {
-    return (
-      <div className="hb-site" style={{ minHeight: 34 }}>
-        <span className="hb-unit" style={{ whiteSpace: 'normal' }}>
-          Point at a variant for what is known about it; click to go to it. A dot marks a position with literature reports.
-        </span>
-      </div>
-    );
-  }
+/** The clicked variant, under the tags: what changed and where, then the literature reports at
+ *  the same position. */
+function VariantReadout({ variant: v, literature }: { variant: Variant; literature: Variant[] }) {
   const same = literature.filter(l => l.toResidue === v.toResidue);
   const reports = [...same, ...literature.filter(l => l.toResidue !== v.toResidue)].slice(0, 3);
   return (
-    <div className="hb-site" style={{ minHeight: 34, gap: 3 }}>
+    <div className="hb-site" style={{ gap: 3 }}>
       <div className="flex items-baseline gap-2 flex-wrap">
         <span className="hb-val" style={{ color: 'var(--hb-ink-1)', fontWeight: 600 }}>{variantName(v)}</span>
-        <span className="hb-unit">
-          {VARIANT_KIND[v.type] ?? v.type}, consensus {v.fromResidue || 'gap'} to {v.toResidue || 'gap'} · column {v.masterIndex}
-        </span>
+        <span className="hb-unit">{VARIANT_KIND[v.type] ?? v.type} · column {v.masterIndex}</span>
         {v.uniprotId && (
-          <a className="hb-link" href={`https://www.uniprot.org/uniprotkb/${v.uniprotId}`} target="_blank" rel="noreferrer" title="The UniProt entry of this chain">
+          <a className="hb-link" href={`https://www.uniprot.org/uniprotkb/${v.uniprotId}`} target="_blank" rel="noreferrer" title="UniProt">
             {v.uniprotId}
           </a>
         )}
       </div>
       {v.phenotype && <span className="hb-unit" style={{ whiteSpace: 'normal' }}>{v.phenotype}</span>}
-      {literature.length === 0 ? (
-        <span className="hb-unit">No literature reports at this position.</span>
-      ) : (
+      {literature.length > 0 && (
         <>
-          <span className="hb-unit" style={{ whiteSpace: 'normal' }}>
-            Literature at this position: {literature.length} report{literature.length === 1 ? '' : 's'}
-            {same.length > 0 ? `, ${same.length} of this same change` : ', none of this same change'}
-          </span>
+          <div className="hb-row" style={{ minHeight: 0 }}>
+            <span className="hb-label" style={{ flexBasis: 'auto' }}>Literature</span>
+            <span className="hb-val">{literature.length}</span>
+          </div>
           {reports.map((l, i) => (
             <div key={i} className="flex items-baseline gap-1.5 min-w-0">
               <span className="hb-val flex-shrink-0">{l.fromResidue}{l.utnPosition ?? l.masterIndex}{l.toResidue}</span>
               <span className="hb-unit min-w-0" style={{ whiteSpace: 'normal' }}>
-                {[l.phenotype, l.species, l.keywords].filter(Boolean).join(' · ') || 'no phenotype recorded'}
+                {[l.phenotype, l.species, l.keywords].filter(Boolean).join(' · ')}
               </span>
               {l.referenceLink && (
                 <a className="hb-link flex-shrink-0" href={l.referenceLink} target="_blank" rel="noreferrer" title={l.referenceLink}>ref</a>
               )}
             </div>
           ))}
-          {literature.length > reports.length && (
-            <span className="hb-unit">+ {literature.length - reports.length} more: right-click the residue in the sequence view</span>
-          )}
+          {literature.length > reports.length && <span className="hb-unit">+ {literature.length - reports.length}</span>}
         </>
       )}
     </div>
@@ -755,12 +725,10 @@ function VariantReadout({ variant: v, literature }: { variant: Variant | null; l
 // ---------------------------------------------------------------------------
 
 function AlignedSection({
-  activeChainId,
   alignedStructures,
   instance,
   onOpenAlignDialog,
 }: {
-  activeChainId: string;
   alignedStructures: AlignedStructure[];
   instance: MolstarInstance | null;
   onOpenAlignDialog: () => void;
@@ -776,40 +744,37 @@ function AlignedSection({
             <div
               key={a.id}
               className="hb-lrow"
-              style={{ gridTemplateColumns: '6px auto minmax(0, 1fr) auto', cursor: 'default' }}
+              style={{ gridTemplateColumns: '6px auto minmax(0, 1fr) 17px 17px', cursor: 'default' }}
               data-dim={!a.visible ? '' : undefined}
             >
               <span className="hb-pip" style={{ background: getGhostHexForFamily(a.family) }} />
               <span className="id">{a.sourcePdbId}:{a.sourceChainId}</span>
               <span className="n">{a.rmsd != null ? `rmsd ${a.rmsd.toFixed(2)} Å` : ''}</span>
-              <span className="acts" data-keep={!a.visible ? '' : undefined}>
-                <button
-                  type="button"
-                  className="hb-icon-btn"
-                  onClick={() => instance?.setAlignedStructureVisible(a.targetChainId, a.id, !a.visible)}
-                  title={a.visible ? 'Hide in 3D' : 'Show in 3D'}
-                >
-                  {a.visible ? <IconEye size={12} /> : <IconEyeOff size={12} />}
-                </button>
-                <button
-                  type="button"
-                  className="hb-icon-btn"
-                  onClick={() => {
-                    instance?.removeAlignedStructureById(a.targetChainId, a.id);
-                    dispatch(clearChain(makeChainKey(a.sourcePdbId, a.sourceChainId)));
-                  }}
-                  title="Remove this aligned chain"
-                >
-                  <X size={11} strokeWidth={1.5} />
-                </button>
-              </span>
+              <button
+                type="button"
+                className="hb-icon-btn"
+                onClick={() => instance?.setAlignedStructureVisible(a.targetChainId, a.id, !a.visible)}
+                title={a.visible ? 'Hide' : 'Show'}
+              >
+                {a.visible ? <IconEye size={12} /> : <IconEyeOff size={12} />}
+              </button>
+              <button
+                type="button"
+                className="hb-icon-btn"
+                onClick={() => {
+                  instance?.removeAlignedStructureById(a.targetChainId, a.id);
+                  dispatch(clearChain(makeChainKey(a.sourcePdbId, a.sourceChainId)));
+                }}
+                title="Remove"
+              >
+                <X size={11} strokeWidth={1.5} />
+              </button>
             </div>
           ))}
         </div>
       )}
       <div className="hb-row">
         <button type="button" className="hb-btn hb-btn-sm" onClick={onOpenAlignDialog}>Align structure / sequence</button>
-        <span className="hb-unit">superpose another chain on {activeChainId}</span>
       </div>
     </div>
   );

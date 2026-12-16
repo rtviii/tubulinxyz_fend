@@ -71,15 +71,13 @@ export function ChainInterfaceCard({ site, instance, onClose }: Props) {
 
   return (
     <div className="hb-site">
-      <div className="hb-row" style={{ alignItems: 'baseline' }}>
+      <div className="hb-row">
         <span className="hb-label" style={{ flexBasis: 'auto' }}>Interface</span>
         <span className="hb-val">{contacts.length}</span>
-        <span className="hb-unit">
-          contact{contacts.length === 1 ? '' : 's'} of {site.label ? `${site.label}, ` : ''}chain {site.chainId}
-        </span>
+        <span className="hb-unit min-w-0 truncate">contact{contacts.length === 1 ? '' : 's'}{site.label ? ` · ${site.label}` : ''}</span>
         <span className="flex-1" />
-        <button type="button" className="hb-icon-btn" style={{ width: 16, height: 16 }} onClick={onClose} title="Hide the interface">
-          <X size={10} strokeWidth={1.5} />
+        <button type="button" className="hb-icon-btn flex-shrink-0" style={{ width: 17, height: 17 }} onClick={onClose} title="Close">
+          <X size={11} strokeWidth={1.5} />
         </button>
       </div>
       {contacts.length > 0 ? (
@@ -100,9 +98,7 @@ export function ChainInterfaceCard({ site, instance, onClose }: Props) {
             </button>
           ))}
         </div>
-      ) : (
-        <span className="hb-unit">no non-covalent contacts resolved for this chain</span>
-      )}
+      ) : null}
     </div>
   );
 }

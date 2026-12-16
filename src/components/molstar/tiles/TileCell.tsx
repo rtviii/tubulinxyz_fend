@@ -59,9 +59,7 @@ export function TileCell({ id, n, pdbId, chainId, family, rmsd, transform, bus }
         {rmsd != null && <span className="hb-note">rmsd {rmsd.toFixed(2)}</span>}
         {state === 'loading' && <Busy label="loading" />}
         {state === 'ready' && !transform && (
-          <span className="hb-note" title="No superposition onto the active chain was found, so this view keeps a camera of its own.">
-            not superposed, own camera
-          </span>
+          <span className="hb-note">not superposed</span>
         )}
         {state === 'failed' && (
           <span className="hb-note" style={{ color: 'var(--hb-bad-ink)' }}>

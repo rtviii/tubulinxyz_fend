@@ -40,6 +40,7 @@ import {
   registerComponents,
   setComponentVisibility,
   setUserLigandVisibility,
+  clearUserLigandVisibility,
   setComponentHovered,
   setActiveColorscheme,
   setViewMode,
@@ -196,6 +197,11 @@ export class MolstarInstance {
   private bindingSiteRefs: string[] = [];
   private bindingSiteLabelKey: string | null = null;
   private activeBindingSiteKey: string | null = null;
+  // The display-only shell around the open ligand (setLigandShell).
+  private ligandShellRef: string | null = null;
+  // Per chain, the ligand components in typed contact with it (setBoundLigands). Expert mode
+  // shows these for its chain and nothing else; null until the entry's profile is known.
+  private boundLigandsByChain: Record<string, Set<string>> | null = null;
 
   // Active chain-interface representation refs (focusChainInterface()).
   private chainInterfaceRefs: string[] = [];
@@ -786,6 +792,26 @@ private componentLabelText(key: string, component: Component): string {
     const structure = this.viewer.getCurrentStructure();
     if (!structure) return;
 
+    // The profile is known: a ligand comes along only if it is bound to this chain (a typed
+    // contact). A toggle made on a ligand that is not bound to it is dropped, so nothing
+    // switched on elsewhere stays in view with no row to switch it off; a toggle on a bound
+    // ligand is kept.
+    if (this.boundLigandsByChain) {
+      const bound = this.boundLigandsByChain[chainId];
+      const overrides = this.instanceState.userLigandVisibility ?? {};
+      for (const [key, component] of Object.entries(this.instanceState.components)) {
+        if (!isLigandComponent(component)) continue;
+        const isBound = bound?.has(key) ?? false;
+        if (!isBound && key in overrides) {
+          this.dispatch(clearUserLigandVisibility({ instanceId: this.id, componentKey: key }));
+        }
+        const visible = isBound ? (key in overrides ? overrides[key] : true) : false;
+        this.viewer.setSubtreeVisibility(component.ref, visible);
+        this.dispatch(setComponentVisibility({ instanceId: this.id, componentKey: key, visible }));
+      }
+      return;
+    }
+
     const surroundingsExpr = buildSurroundingsQuery(
       buildChainQuery(chainId),
       LIGAND_PROXIMITY_RADIUS
@@ -840,6 +866,19 @@ private componentLabelText(key: string, component: Component): string {
 
 
 
+
+  /**
+   * Which ligand components are in typed contact with which chain, from the entry's profile
+   * (component key: `compId_chainId_seqId`). Expert mode uses it to decide what comes along;
+   * until it is set, proximity decides.
+   */
+  setBoundLigands(byChain: Record<string, string[]> | null): void {
+    this.boundLigandsByChain = byChain
+      ? Object.fromEntries(Object.entries(byChain).map(([chainId, keys]) => [chainId, new Set(keys)]))
+      : null;
+    const active = this.activeMonomerChainId;
+    if (active && this.instanceState?.viewMode === 'monomer') this.filterLigandsForChain(active);
+  }
 
   private setupFocusColorOverride(): void {
     if (this.focusColorOverrideSetup) return;
@@ -1507,11 +1546,57 @@ const color = getMolstarGhostColor(family);
       }
     }
     this.bindingSiteRefs = [];
+    if (this.ligandShellRef) {
+      if (plugin) {
+        try { await plugin.build().delete(this.ligandShellRef).commit(); } catch { /* gone */ }
+      }
+      this.ligandShellRef = null;
+    }
     if (this.bindingSiteLabelKey) {
       this.removeExplorerLabel(this.bindingSiteLabelKey);
       this.bindingSiteLabelKey = null;
     }
     this.activeBindingSiteKey = null;
+  }
+
+  /**
+   * Display only: draw the polymer residues within `radius` A of the open ligand as thin grey
+   * sticks, or remove them (`radius` null). Mol* computes the set here, on the open structure;
+   * it feeds nothing else (not the sequence rows, tracks, filters or the assistant).
+   */
+  async setLigandShell(uniqueKey: string, radius: number | null): Promise<void> {
+    const plugin = this.viewer?.ctx;
+    if (!plugin) return;
+    if (this.ligandShellRef) {
+      try { await plugin.build().delete(this.ligandShellRef).commit(); } catch { /* gone */ }
+      this.ligandShellRef = null;
+    }
+    if (radius == null || !(radius > 0)) return;
+    const component = this.getComponent(uniqueKey);
+    if (!component || !isLigandComponent(component)) return;
+    const hierarchy = plugin.managers.structure.hierarchy.current;
+    if (hierarchy.structures.length === 0) return;
+
+    const shellExpr = MS.struct.modifier.intersectBy({
+      0: buildSurroundingsQuery(buildLigandQuery(component), radius),
+      by: MS.struct.generator.atomGroups({
+        'entity-test': MS.core.rel.eq([MS.ammp('entityType'), 'polymer']),
+      }),
+    });
+    const shellComp = await plugin.builders.structure.tryCreateComponentFromExpression(
+      hierarchy.structures[0].cell,
+      shellExpr,
+      `ligand-shell-${uniqueKey}-${radius}`,
+      { label: `within ${radius} A of ${component.compId}` },
+    );
+    if (!shellComp) return;
+    this.ligandShellRef = shellComp.ref;
+    await plugin.builders.structure.representation.addRepresentation(shellComp, {
+      type: 'ball-and-stick',
+      color: 'uniform',
+      colorParams: { value: Color(0x9aa5b1) },
+      typeParams: flatBallAndStickParams(0.07),
+    });
   }
 
   getActiveBindingSiteKey(): string | null {
@@ -1676,9 +1761,15 @@ const color = getMolstarGhostColor(family);
    * but does not duplicate it. Camera focuses on the ligand. Calling
    * again with a different ligand replaces the previous representation.
    *
-   * Returns the contact list so callers can surface a bond-pill UI.
+   * `pocket` is the stored set of residues in typed contact with the ligand
+   * (the entry's profile); they are the residues drawn, so the 3D view shows
+   * what the page and the API list. Without it the residues come from Mol*'s
+   * own interaction computation, which is also what is returned.
    */
-  async focusLigandBindingSite(uniqueKey: string): Promise<LigandBondInfo[] | null> {
+  async focusLigandBindingSite(
+    uniqueKey: string,
+    pocket?: Array<{ chainId: string; authSeqId: number }>,
+  ): Promise<LigandBondInfo[] | null> {
     const component = this.getComponent(uniqueKey);
     if (!component || !isLigandComponent(component)) return null;
 
@@ -1697,26 +1788,33 @@ const color = getMolstarGhostColor(family);
     // ball-and-stick the user actually sees for the molecule.
     this.setLigandVisibility(uniqueKey, true);
 
-    // Run interaction computation. This can be slow for huge structures;
-    // suppress failures so a stale interaction graph never crashes the UI.
-    let interactions: any = null;
-    try {
-      interactions = await computeStructureInteractions(plugin, structure);
-    } catch (err) {
-      console.warn('[binding-site] interaction computation failed:', err);
-    }
-
-    const bondData = interactions
-      ? extractLigandBonds(structure, interactions, component.compId, component.authAsymId, component.authSeqId)
-      : { residues: new Set<number>(), bondCount: 0, contacts: [] };
-
     // Group contacting residues by their chain (a ligand may sit at an interface
     // and touch residues on multiple chains).
     const residuesByChain = new Map<string, Set<number>>();
-    for (const c of bondData.contacts) {
-      let set = residuesByChain.get(c.residue.chainId);
-      if (!set) { set = new Set(); residuesByChain.set(c.residue.chainId, set); }
-      set.add(c.residue.authSeqId);
+    let liveContacts: LigandBondInfo[] = [];
+    if (pocket) {
+      for (const r of pocket) {
+        let set = residuesByChain.get(r.chainId);
+        if (!set) { set = new Set(); residuesByChain.set(r.chainId, set); }
+        set.add(r.authSeqId);
+      }
+    } else {
+      // No stored contacts given: Mol*'s own computation. This can be slow for huge
+      // structures; suppress failures so a stale interaction graph never crashes the UI.
+      let interactions: any = null;
+      try {
+        interactions = await computeStructureInteractions(plugin, structure);
+      } catch (err) {
+        console.warn('[binding-site] interaction computation failed:', err);
+      }
+      if (interactions) {
+        liveContacts = extractLigandBonds(structure, interactions, component.compId, component.authAsymId, component.authSeqId).contacts;
+      }
+      for (const c of liveContacts) {
+        let set = residuesByChain.get(c.residue.chainId);
+        if (!set) { set = new Set(); residuesByChain.set(c.residue.chainId, set); }
+        set.add(c.residue.authSeqId);
+      }
     }
 
     // Ligand-residue selection expression — used in the iface merge below.
@@ -1790,7 +1888,7 @@ const color = getMolstarGhostColor(family);
     }
 
     this.activeBindingSiteKey = uniqueKey;
-    return bondData.contacts;
+    return liveContacts;
   }
 
   focusResidue(chainId: string, authSeqId: number): void {

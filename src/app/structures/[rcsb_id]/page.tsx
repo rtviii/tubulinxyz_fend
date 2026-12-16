@@ -30,6 +30,8 @@ import { getFamilyForChain, chainIsAlignable, StructureProfile } from '@/lib/pro
 import { StructurePanel } from '@/components/structure/StructurePanel';
 import { AlignmentDialog } from '@/components/monomer/AlignmentDialog';
 import type { ActiveBindingSite } from '@/components/structure/BindingSiteCard';
+import { boundLigandsByChain, storedLigandContacts } from '@/lib/contact_kinds';
+import { clearConsensusSites } from '@/store/slices/consensusSitesSlice';
 import type { ActiveChainInterface } from '@/components/structure/ChainInterfaceCard';
 import { ResizablePanelGroup, ResizablePanel } from '@/components/ui/resizable';
 import { PanelResizeHandle, type ImperativePanelHandle } from 'react-resizable-panels';
@@ -38,7 +40,7 @@ import { IconCube } from '@/components/harbor/icons';
 import { PromptLine } from '@/components/harbor/PromptLine';
 import { useTheme } from '@/components/harbor/theme';
 import { getHexForFamily } from '@/components/molstar/colors/palette';
-import { selectExpertHintActive, setHoveredChain } from '@/store/slices/chainFocusSlice';
+import { selectExpertHintActive, selectSidePanelOpen, setHoveredChain, setSidePanelOpen } from '@/store/slices/chainFocusSlice';
 import { TileBus } from '@/components/molstar/tiles/TileBus';
 import { TileCell, TileCaption } from '@/components/molstar/tiles/TileCell';
 import { getIsotypeForChain } from '@/lib/profile_utils';
@@ -62,7 +64,7 @@ import type { AssistantResult, AssistantSuggestedAction, AssistantViewerActionCa
 import type { ActionCard, EntityRef, QuerySpec } from '@/components/assistant/globalTypes';
 import { ViewerAssistantPanel } from '@/components/assistant/ViewerAssistantPanel';
 import type { AssistantRunMeta } from '@/components/assistant/types';
-import { AssistantHandoffPanel } from '@/components/assistant/AssistantHandoffPanel';
+import { AssistantHandoffPanel, useHandoffHere } from '@/components/assistant/AssistantHandoffPanel';
 import {
   searchParamsToStructureView,
   type AlignedChainRef,
@@ -71,6 +73,8 @@ import {
 
 // The most aligned chains the tiled 3D view draws beside the active one.
 const MAX_TILES = 8;
+// The side panel's width when it has no remembered one, in percent of the workspace.
+const SIDE_PANEL_DEFAULT = 20;
 
 // ============================================================
 // Loading overlay
@@ -311,17 +315,24 @@ function StructureProfilePageInner() {
   // ── Active binding-site state (lifted so toolbox + card can stay in sync) ──
   const [activeBindingSite, setActiveBindingSite] = useState<ActiveBindingSite | null>(null);
 
+  // Store handle, so callbacks can read fresh state without re-rendering when annotations change.
+  const store = useAppStore();
+
+  // The residues listed and drawn are the stored typed contacts of that ligand (the entry's
+  // profile), the same records the sequence rows and the API use.
   const handleActivateBindingSite = useCallback(async (
     target: Omit<ActiveBindingSite, 'contacts'>
   ) => {
     if (!instance) return;
-    const contacts = await instance.focusLigandBindingSite(target.uniqueKey);
-    if (contacts === null) return;
+    const ligand = store.getState().annotations.chains[target.chainKey]?.data?.ligandSites.find(x => x.id === target.siteId);
+    const contacts = ligand ? storedLigandContacts(profile, ligand.ligandId, ligand.ligandChain, ligand.ligandAuthSeqId) : [];
+    const shown = await instance.focusLigandBindingSite(target.uniqueKey, contacts);
+    if (shown === null) return;
     // Mutually exclusive with the chain-interface card.
     await instance.clearChainInterface();
     setActiveChainInterface(null);
     setActiveBindingSite({ ...target, contacts });
-  }, [instance]);
+  }, [instance, store, profile]);
 
   const handleDeactivateBindingSite = useCallback(async () => {
     await instance?.clearBindingSite();
@@ -357,9 +368,36 @@ function StructureProfilePageInner() {
     setActiveChainInterface(null);
   }, [instance]);
 
-  // Store handle (lifted above the LLM callback so it can read fresh state
-  // without re-rendering when annotations change).
-  const store = useAppStore();
+  // ── What comes along into expert mode: only what is bound to its chain ──
+  // "Bound" is a typed contact with the chain, read from the entry's profile. The viewer gets
+  // the list (it shows those ligands and drops toggles made on any other); here, on entering
+  // expert mode or changing its chain, an open binding site whose ligand is not on the chain is
+  // closed, an open chain interface is closed, and consensus paints of other compounds go.
+  const boundByChain = useMemo(
+    () => (profile && loadedStructure && profile.rcsb_id.toUpperCase() === loadedStructure.toUpperCase() ? boundLigandsByChain(profile) : null),
+    [profile, loadedStructure],
+  );
+  useEffect(() => {
+    if (!instance) return;
+    instance.setBoundLigands(
+      boundByChain ? Object.fromEntries(Object.entries(boundByChain).map(([chainId, ligands]) => [chainId, ligands.map(l => l.key)])) : null,
+    );
+  }, [instance, boundByChain]);
+  const openDetailRef = useRef({ activeBindingSite, activeChainInterface });
+  openDetailRef.current = { activeBindingSite, activeChainInterface };
+  useEffect(() => {
+    if (!isMonomerView || !activeChainId || !boundByChain) return;
+    const bound = boundByChain[activeChainId] ?? [];
+    const open = openDetailRef.current;
+    if (open.activeBindingSite && !bound.some(l => l.key === open.activeBindingSite!.uniqueKey)) void handleDeactivateBindingSite();
+    if (open.activeChainInterface) void handleCloseChainInterface();
+    const chemIds = new Set(bound.map(l => l.chemId));
+    for (const chemId of Object.keys(store.getState().consensusSites.byChemId)) {
+      if (!chemIds.has(chemId)) dispatch(clearConsensusSites(chemId));
+    }
+    // Runs on a change of mode or chain only; what is open is read through the ref.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isMonomerView, activeChainId, boundByChain]);
 
   // LLM-facing: resolve (chemical_id, optional auth_asym_id) to the matching
   // LigandSite already in Redux, then run the same activate flow the user gets
@@ -853,6 +891,20 @@ function StructureProfilePageInner() {
   // ── Resizable panel refs + layout state ──
   const molstarPanelRef = useRef<ImperativePanelHandle>(null);
   const msaPanelRef = useRef<ImperativePanelHandle>(null);
+  // The side panel: resizable by its edge, hidden and shown from the rail in every mode. Its
+  // width is remembered (the group's autoSaveId).
+  const sidePanelRef = useRef<ImperativePanelHandle>(null);
+  const sidePanelOpen = useAppSelector(selectSidePanelOpen);
+  // On mount the panel's remembered state sets the flag (its onCollapse / onExpand); after
+  // that a change of the flag moves the panel.
+  const sidePanelMountedRef = useRef(false);
+  useEffect(() => {
+    if (!sidePanelMountedRef.current) { sidePanelMountedRef.current = true; return; }
+    const side = sidePanelRef.current;
+    if (!side) return;
+    if (sidePanelOpen && side.isCollapsed()) side.expand(SIDE_PANEL_DEFAULT);
+    if (!sidePanelOpen && !side.isCollapsed()) side.collapse();
+  }, [sidePanelOpen]);
   const DEFAULT_MOLSTAR_SIZE = 66;
   const DEFAULT_MSA_SIZE = 34;
   const [layoutState, setLayoutState] = useState<LayoutState>('split');
@@ -1343,7 +1395,7 @@ function StructureProfilePageInner() {
   const ready = isInitialized && !isLoading;
   // The sequence view needs an alpha or beta chain: nothing else has an alignment.
   const hasSequence = isMonomerView || !!expertDefaultChainId;
-  const NO_SEQUENCE_TIP = 'No alpha or beta tubulin chain with an alignment in this structure';
+  const NO_SEQUENCE_TIP = 'No alpha or beta tubulin chain';
   const activeIsotype = activeChainId ? getIsotypeForChain(profile, activeChainId) : null;
   const dismissAssistant = () => {
     setViewerEntities([]);
@@ -1357,17 +1409,53 @@ function StructureProfilePageInner() {
   const hasLiveResponse =
     viewerEntities.length > 0 || !!viewerSummary || !!viewerNavCard ||
     !!viewerAnswer || viewerCards.length > 0 || viewerSuggestedActions.length > 0;
+  // What brought the visitor here (an answer on another page), until an answer given here
+  // takes its place in the prompt's pop-up.
+  const handoffHere = useHandoffHere(loadedStructure);
+  const assistantPanel = hasLiveResponse
+    ? (close: () => void) => (
+      <ViewerAssistantPanel
+        entities={viewerEntities}
+        summary={viewerSummary}
+        navCard={viewerNavCard}
+        answer={viewerAnswer}
+        cards={viewerCards}
+        queries={viewerQueries}
+        suggestedActions={viewerSuggestedActions}
+        onRunAction={onRunSuggestedAction}
+        onCardHere={handleCardHere}
+        instance={instance}
+        onDismiss={() => { dismissAssistant(); close(); }}
+      />
+    )
+    : handoffHere
+      ? (close: () => void) => <AssistantHandoffPanel loadedStructure={loadedStructure} onClose={close} />
+      : null;
 
   // The page on the desk: the Structure panel docked at the left, then a column of two cards,
   // the viewport over the sequence, with a splitter between them.
   return (
     <StageNumbersContext.Provider value={stageNumbers}>
     <AssistantTargetProvider value={assistantValue}>
-    <div className="h-full w-full flex gap-2 p-2 overflow-hidden">
+    <div className="h-full w-full p-2 overflow-hidden">
       {chainsToFetch.map(chain => (
         <ChainAnnotationFetcher key={chain.chainKey} {...chain} />
       ))}
 
+      <ResizablePanelGroup direction="horizontal" autoSaveId="tubxz.workspace.side" className="h-full w-full">
+      <ResizablePanel
+        ref={sidePanelRef}
+        id="side"
+        order={1}
+        defaultSize={SIDE_PANEL_DEFAULT}
+        minSize={12}
+        maxSize={45}
+        collapsible
+        collapsedSize={0}
+        onCollapse={() => dispatch(setSidePanelOpen(false))}
+        onExpand={() => dispatch(setSidePanelOpen(true))}
+      >
+      <div className="h-full min-w-0" style={sidePanelOpen ? undefined : { display: 'none' }}>
       <StructurePanel
         loadedStructure={loadedStructure ?? pdbIdFromUrl}
         profile={profile}
@@ -1386,11 +1474,16 @@ function StructureProfilePageInner() {
         onOpenChainSequence={handleOpenChainSequence}
         onOpenAlignDialog={handleOpenAlignDialog}
       />
+      </div>
+      </ResizablePanel>
 
+      <PanelResizeHandle className="hb-splitter-v" style={sidePanelOpen ? undefined : { display: 'none' }} />
+
+      <ResizablePanel id="main" order={2} minSize={40}>
       {/* ── Viewport (top) | splitter | Sequence (bottom) ── */}
       <ResizablePanelGroup
         direction="vertical"
-        className="flex-1 min-w-0"
+        className="h-full min-w-0"
         onLayout={handlePanelLayout}
       >
         <ResizablePanel
@@ -1413,6 +1506,7 @@ function StructureProfilePageInner() {
               ) : (
                 <span className="hb-view-meta">whole assembly</span>
               )}
+              <PromptLine inline placeholder={isMonomerView ? 'ask about this chain...' : 'ask about this structure...'} panel={assistantPanel} />
               <span className="flex-1" />
               {tileChains.length > 0 && (
                 <Segmented
@@ -1420,8 +1514,8 @@ function StructureProfilePageInner() {
                   value={tiled ? 'tiles' : 'one'}
                   onChange={v => setTiled(v === 'tiles')}
                   options={[
-                    { value: 'one', label: 'Superposed', title: 'Every aligned chain in one view, superposed on this chain' },
-                    { value: 'tiles', label: 'Tiled', title: 'One view per chain, side by side; they turn, highlight and select together' },
+                    { value: 'one', label: 'Superposed', title: 'One view' },
+                    { value: 'tiles', label: 'Tiled', title: 'One view per chain' },
                   ]}
                 />
               )}
@@ -1438,8 +1532,8 @@ function StructureProfilePageInner() {
                     label: 'Expert',
                     disabled: !isMonomerView && !expertDefaultChainId,
                     title: expertDefaultChainId || isMonomerView
-                      ? 'One chain, with its alignment and annotations'
-                      : 'No alpha or beta tubulin chain with an alignment in this structure',
+                      ? 'One chain, with its alignment'
+                      : NO_SEQUENCE_TIP,
                   },
                 ]}
                 // A chain row that leads to expert mode is hovered: the strip takes the accent line.
@@ -1456,7 +1550,6 @@ function StructureProfilePageInner() {
                 ]}
               />
             </div>
-            <PromptLine placeholder={isMonomerView ? 'ask about this chain...' : 'ask about this structure...'} />
 
             {/* The stage: Mol* draws here; what floats over it keeps to the corners. */}
             <div className="relative flex-1 min-h-0 bg-hb-page">
@@ -1483,7 +1576,7 @@ function StructureProfilePageInner() {
                   {showTiles && activeChainId && (
                     <TileCaption n={1} pdbId={loadedStructure ?? pdbIdFromUrl} chainId={activeChainId} family={activeFamily}>
                       {visibleAligned.length > tileChains.length && (
-                        <span className="hb-note">{visibleAligned.length - tileChains.length} more aligned chains not tiled</span>
+                        <span className="hb-note">+ {visibleAligned.length - tileChains.length} not tiled</span>
                       )}
                     </TileCaption>
                   )}
@@ -1512,29 +1605,6 @@ function StructureProfilePageInner() {
                 </div>
               )}
 
-              {/* Assistant output (bottom-right): the live in-page response stacked above the
-                  navigation-handoff summary. The handoff yields to its dot while a live response
-                  is showing so they don't fight for the corner. */}
-              <div className="absolute bottom-2 right-2 z-20 flex flex-col items-end gap-2 pointer-events-none max-w-[calc(100%-1rem)]">
-                {hasLiveResponse && (
-                  <ViewerAssistantPanel
-                    entities={viewerEntities}
-                    summary={viewerSummary}
-                    navCard={viewerNavCard}
-                    answer={viewerAnswer}
-                    cards={viewerCards}
-                    queries={viewerQueries}
-                    suggestedActions={viewerSuggestedActions}
-                    onRunAction={onRunSuggestedAction}
-                    onCardHere={handleCardHere}
-                    instance={instance}
-                    onDismiss={dismissAssistant}
-                  />
-                )}
-                {/* Persistent summary of the assistant handoff that brought the user
-                    here: the question asked, the actions taken, the raw exchange. */}
-                <AssistantHandoffPanel loadedStructure={loadedStructure} yieldToLiveResponse={hasLiveResponse} />
-              </div>
             </div>
           </main>
         </ResizablePanel>
@@ -1590,6 +1660,8 @@ function StructureProfilePageInner() {
             )}
           </section>
         </ResizablePanel>
+      </ResizablePanelGroup>
+      </ResizablePanel>
       </ResizablePanelGroup>
 
       {/* ── AlignmentDialog (lifted from MonomerSidebar) ── */}

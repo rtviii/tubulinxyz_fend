@@ -229,7 +229,7 @@ export function PolymerBrowser({ defaultFamily, alignedChainKeys, onSelectChain 
                 onClick={() => handleFamilyToggle(item.value)}
                 disabled={!!lockedFamily}
                 style={lockedFamily ? { cursor: 'default', opacity: lockedFamily === item.value ? 1 : 0.4 } : undefined}
-                title={lockedFamily ? 'The family is set by the chain being aligned to' : `${item.count} structures`}
+                title={lockedFamily ? undefined : `${item.count} structures`}
               >
                 <span className="hb-pip" style={{ background: getHexForFamily(item.value) }} />
                 {keepGreek(FAMILY_SYMBOL[item.value] ?? item.value)}
