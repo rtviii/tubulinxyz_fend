@@ -3,9 +3,11 @@ export const addTagTypes = [
   "Structures",
   "Polymers",
   "Ligands",
+  "Partners",
   "MSA Alignment",
   "Annotations",
   "NL Query",
+  "Assistant",
   "Health",
 ] as const;
 const injectedRtkApi = api
@@ -169,6 +171,10 @@ const injectedRtkApi = api
       >({
         query: (queryArg) => ({
           url: `/ligands/canonical-site/${queryArg.chemicalId}/${queryArg.family}`,
+          params: {
+            contact: queryArg.contact,
+            kinds: queryArg.kinds,
+          },
         }),
         providesTags: ["Ligands"],
       }),
@@ -180,6 +186,19 @@ const injectedRtkApi = api
           url: `/ligands/neighborhoods/${queryArg.rcsbId}/${queryArg.authAsymId}`,
         }),
         providesTags: ["Ligands"],
+      }),
+      getPartnerCanonicalSite: build.query<
+        GetPartnerCanonicalSiteApiResponse,
+        GetPartnerCanonicalSiteApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/partners/canonical-site/${queryArg.mapFamily}/${queryArg.tubulinFamily}`,
+          params: {
+            contact: queryArg.contact,
+            kinds: queryArg.kinds,
+          },
+        }),
+        providesTags: ["Partners"],
       }),
       alignSequence: build.mutation<
         AlignSequenceApiResponse,
@@ -268,6 +287,17 @@ const injectedRtkApi = api
         }),
         providesTags: ["Annotations"],
       }),
+      resolveAnnotationTrack: build.mutation<
+        ResolveAnnotationTrackApiResponse,
+        ResolveAnnotationTrackApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/annotations/track/resolve`,
+          method: "POST",
+          body: queryArg.resolveRequest,
+        }),
+        invalidatesTags: ["Annotations"],
+      }),
       nlQueryToFilters: build.mutation<
         NlQueryToFiltersApiResponse,
         NlQueryToFiltersApiArg
@@ -300,6 +330,28 @@ const injectedRtkApi = api
           body: queryArg.nlGlobalRequest,
         }),
         invalidatesTags: ["NL Query"],
+      }),
+      assistantQuery: build.mutation<
+        AssistantQueryApiResponse,
+        AssistantQueryApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/assistant/query`,
+          method: "POST",
+          body: queryArg.assistantQueryRequest,
+        }),
+        invalidatesTags: ["Assistant"],
+      }),
+      assistantQueryLog: build.mutation<
+        AssistantQueryLogApiResponse,
+        AssistantQueryLogApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/assistant/query-log`,
+          method: "POST",
+          body: queryArg.queryLogBeacon,
+        }),
+        invalidatesTags: ["Assistant"],
       }),
       healthHealthGet: build.query<
         HealthHealthGetApiResponse,
@@ -437,12 +489,26 @@ export type GetCanonicalBindingSiteApiResponse =
 export type GetCanonicalBindingSiteApiArg = {
   chemicalId: string;
   family: string;
+  /** shell: positions within 5A of the ligand. interacting: only positions that make a typed contact with it. */
+  contact?: "shell" | "interacting";
+  /** With contact=interacting, the kinds of contact that count (default: any). One or more of: hydrogen_bond, weak_hydrogen_bond, ionic, cation_pi, pi_stacking, halogen_bond, hydrophobic, metal_coordination, water_bridge, covalent. */
+  kinds?: string[] | null;
 };
 export type GetPolymerLigandNeighborhoodsApiResponse =
   /** status 200 Successful Response */ PolymerNeighborhoodsResponse;
 export type GetPolymerLigandNeighborhoodsApiArg = {
   rcsbId: string;
   authAsymId: string;
+};
+export type GetPartnerCanonicalSiteApiResponse =
+  /** status 200 Successful Response */ CanonicalPartnerSite;
+export type GetPartnerCanonicalSiteApiArg = {
+  mapFamily: string;
+  tubulinFamily: string;
+  /** shell: tubulin positions within 5A of the MAP. interacting: only positions that make a typed contact with it. */
+  contact?: "shell" | "interacting";
+  /** With contact=interacting, the kinds of contact that count (default: any). One or more of: hydrogen_bond, weak_hydrogen_bond, ionic, cation_pi, pi_stacking, halogen_bond, hydrophobic, metal_coordination, water_bridge, covalent. */
+  kinds?: string[] | null;
 };
 export type AlignSequenceApiResponse =
   /** status 200 Successful Response */ AlignmentResponse;
@@ -497,6 +563,11 @@ export type GetModificationsAtPositionApiArg = {
   family: string;
   position: number;
 };
+export type ResolveAnnotationTrackApiResponse =
+  /** status 200 Successful Response */ ResolveResponse;
+export type ResolveAnnotationTrackApiArg = {
+  resolveRequest: ResolveRequest;
+};
 export type NlQueryToFiltersApiResponse =
   /** status 200 Successful Response */ NlQueryResponse;
 export type NlQueryToFiltersApiArg = {
@@ -511,6 +582,15 @@ export type NlQueryGlobalApiResponse =
   /** status 200 Successful Response */ NlGlobalResponseBody;
 export type NlQueryGlobalApiArg = {
   nlGlobalRequest: NlGlobalRequest;
+};
+export type AssistantQueryApiResponse =
+  /** status 200 Successful Response */ AssistantResult;
+export type AssistantQueryApiArg = {
+  assistantQueryRequest: AssistantQueryRequest;
+};
+export type AssistantQueryLogApiResponse = unknown;
+export type AssistantQueryLogApiArg = {
+  queryLogBeacon: QueryLogBeacon;
 };
 export type HealthHealthGetApiResponse =
   /** status 200 Successful Response */ any;
@@ -828,12 +908,18 @@ export type BindingSiteResidue = {
   auth_seq_id: number;
   comp_id: string;
   master_index?: number | null;
+  interactions?: string[] | null;
 };
 export type LigandBindingSite = {
   ligand_comp_id: string;
   ligand_auth_asym_id: string;
   ligand_auth_seq_id: number;
   residues: BindingSiteResidue[];
+};
+export type PartnerContact = {
+  partner_auth_asym_id: string;
+  partner_family?: string | null;
+  residues?: BindingSiteResidue[];
 };
 export type TubulinStructure = {
   rcsb_id: string;
@@ -861,6 +947,7 @@ export type TubulinStructure = {
   nonpolymers: Nonpolymer[];
   assembly_map?: AssemblyInstancesMap[] | null;
   ligand_binding_sites?: LigandBindingSite[];
+  partner_contacts?: PartnerContact[];
   polymerization_state?:
     | ("monomer" | "dimer" | "oligomer" | "filament" | "unknown")
     | null;
@@ -910,12 +997,17 @@ export type CanonicalBindingSiteResidue = {
   master_index: number;
   count: number;
   frequency: number;
+  interactions?: {
+    [key: string]: number;
+  };
 };
 export type CanonicalBindingSite = {
   chemical_id: string;
   chemical_name?: string | null;
   family: string;
   structure_count: number;
+  contact?: string;
+  typed_structure_count?: number;
   residues: CanonicalBindingSiteResidue[];
 };
 export type LigandNeighborhood = {
@@ -933,6 +1025,14 @@ export type PolymerNeighborhoodsResponse = {
   neighborhoods: LigandNeighborhood[];
   total_ligands: number;
   total_residues: number;
+};
+export type CanonicalPartnerSite = {
+  map_family: string;
+  tubulin_family: string;
+  structure_count: number;
+  contact?: string;
+  typed_structure_count?: number;
+  residues: CanonicalBindingSiteResidue[];
 };
 export type Annotation = {
   start: number;
@@ -1057,6 +1157,91 @@ export type ModificationsResponse = {
   modifications: ModificationAnnotation[];
   total_count: number;
 };
+export type ResolvedPosition = {
+  master_index: number;
+  match_count: number;
+  matched_records: {
+    [key: string]: any;
+  }[];
+};
+export type ResolveResponse = {
+  family: string;
+  kind: string;
+  matched: number;
+  positions: ResolvedPosition[];
+};
+export type BindingContactFilterSpec = {
+  kind?: "binding_contacts";
+  family: string;
+  /** Ligand chem comp ids (e.g. ['TA1', 'GTP', 'TXL']) */
+  chemical_ids: string[];
+  /** Restrict to specific PDB ids */
+  structure_ids?: string[] | null;
+  /** shell: every residue within 5A of the ligand. interacting: only residues that make a typed contact with it (hydrogen bond, hydrophobic, ionic, pi, halogen, metal, water bridge, covalent). */
+  contact?: "shell" | "interacting";
+  /** Restrict to an explicit set of master indices. Only contacts at these positions are returned (post-filter on parsed residues_json). */
+  positions?: number[] | null;
+};
+export type ModificationFilterSpec = {
+  kind?: "modifications";
+  family: string;
+  /** e.g. ['phosphorylation', 'acetylation'] */
+  modification_types?: string[] | null;
+  uniprot_ids?: string[] | null;
+  /** NCBI taxIds; modifications carry tax_id directly */
+  species_tax_ids?: number[] | null;
+  /** Fallback text match against species abbreviation */
+  species_names?: string[] | null;
+  position_range?: [number, number] | null;
+  /** Restrict to an explicit set of master indices. ANDed with position_range when both set. */
+  positions?: number[] | null;
+  /** Keep only positions where any variant is also recorded */
+  co_occurs_with_variant?: boolean | null;
+  /** Morisette database_source column (e.g. 'SwissPalm', 'PhosphoSitePlus') */
+  evidence_source?: string[] | null;
+  phenotype_contains?: string[] | null;
+};
+export type VariantFilterSpec = {
+  kind?: "variants";
+  /** e.g. 'tubulin_alpha', 'tubulin_beta' */
+  family: string;
+  /** Wild-type AA in set (one-letter codes) */
+  wild_type_aas?: string[] | null;
+  /** Observed AA in set (one-letter codes) */
+  observed_aas?: string[] | null;
+  /** Specific (wt, obs) pairs; matches any pair in the list */
+  substitution_pairs?: [string, string][] | null;
+  /** True: only insertion/deletion records. False: only substitutions. None: any. */
+  indel_present?: boolean | null;
+  /** Variant provenance; defaults to both. 'literature' maps to morisette internally. */
+  sources?: ("structural" | "literature")[] | null;
+  /** Restrict to specific UniProt ids (e.g. ['Q13509'] for TUBB3) */
+  uniprot_ids?: string[] | null;
+  /** Match variant.species text (e.g. 'H. sapiens'). Use species_tax_ids for structural variants. */
+  species_names?: string[] | null;
+  /** NCBI tax ids; filters structural variants by the parent entity's src_organism_ids (e.g. [9606] for human). When set, literature variants are dropped from the result since they don't carry entity/tax info — use species_names for literature. */
+  species_tax_ids?: number[] | null;
+  /** Master column [min, max], inclusive */
+  position_range?: [number, number] | null;
+  /** Restrict to an explicit set of master indices. When set together with position_range, both are ANDed. Useful for site-scoped queries (e.g. residues of a binding site). */
+  positions?: number[] | null;
+  /** Keep only positions where any of these PTM types is also recorded */
+  co_occurs_with_mod_type?: string[] | null;
+  /** Phenotype substring search (case-insensitive); OR within array. Only useful when sources includes 'literature'. */
+  phenotype_contains?: string[] | null;
+};
+export type ResolveRequest = {
+  spec:
+    | ({
+        kind: "binding_contacts";
+      } & BindingContactFilterSpec)
+    | ({
+        kind: "modifications";
+      } & ModificationFilterSpec)
+    | ({
+        kind: "variants";
+      } & VariantFilterSpec);
+};
 export type NlQueryResponse = {
   target?: ("structures" | "polymers" | "ligands") | null;
   filters?: {
@@ -1098,6 +1283,8 @@ export type ActionCard = {
   label: string;
   /** Optional 1-line subtitle under the label */
   description?: string | null;
+  /** Server-filled; leave null. */
+  id?: string | null;
   /** Id of an entry in queries[] whose filters drive this catalogue view */
   query_ref?: string | null;
   rcsb_id?: string | null;
@@ -1118,8 +1305,16 @@ export type ActionCard = {
   variant_type?: string | null;
   /** NCBI tax ids to filter the catalogue by (e.g. [5811] for Toxoplasma gondii). Use when you want a catalogue card scoped to an organism without spelling out a full query in queries[]. */
   source_organism_ids?: number[] | null;
+  /** NCBI tax id of the primary structure's organism (e.g. 9606 for human). The backend picks the best real structure+chain of `family` from this organism. Set this INSTEAD of guessing rcsb_id, unless the user named a specific PDB id. */
+  primary_organism_id?: number | null;
+  /** open_expert comparisons: NCBI tax ids of the organism(s) to load aligned alongside the primary. The backend resolves each to a real structure+chain of `family`. Use this for 'compare human vs X' instead of guessing aligned PDB ids. */
+  aligned_organism_ids?: number[] | null;
   /** One-sentence clarification when intent is ambiguous */
   question?: string | null;
+  /** Viewer actions ({type,args}) auto-applied on the destination page after navigation. */
+  arrival_actions?: {
+    [key: string]: any;
+  }[];
 };
 export type NlViewerResponse = {
   kind: "viewer_actions" | "clarify" | "nav_card";
@@ -1139,6 +1334,7 @@ export type ViewContextBody = {
   ligand_keys?: string[];
   view_mode?: string | null;
   active_monomer_chain?: string | null;
+  active_family?: string | null;
 };
 export type NlViewerRequest = {
   text: string;
@@ -1261,6 +1457,108 @@ export type NlGlobalResponseBody = {
 export type NlGlobalRequest = {
   text: string;
 };
+export type EntityRef = {
+  kind:
+    | "structure"
+    | "chain"
+    | "polymer_entity"
+    | "family"
+    | "ligand"
+    | "variant"
+    | "residue_range"
+    | "residue_set"
+    | "region";
+  /** PDB id, uppercase */
+  rcsb_id?: string | null;
+  /** Chain id, e.g. 'A' */
+  auth_asym_id?: string | null;
+  /** Polymer entity id, e.g. '1' */
+  entity_id?: string | null;
+  /** PDB chemical component id, e.g. 'TA1' */
+  chemical_id?: string | null;
+  /** Ligand instance position (when bound) */
+  auth_seq_id?: number | null;
+  /** One of the tubulin_families literal values, e.g. 'tubulin_beta'. */
+  family?: string | null;
+  /** Position in master alignment */
+  master_index?: number | null;
+  /** Single-letter WT residue */
+  wild_type?: string | null;
+  /** Single-letter observed residue */
+  observed?: string | null;
+  /** Range start (inclusive, auth_seq_id) */
+  start?: number | null;
+  /** Range end (inclusive, auth_seq_id) */
+  end?: number | null;
+  /** auth_seq_ids of a residue set (e.g. a binding pocket) */
+  positions?: number[] | null;
+  /** 'binding' | 'modification' | 'variant' */
+  category?: string | null;
+  /** Human region name, e.g. 'C-terminal tail' (region kind) */
+  label?: string | null;
+};
+export type ViewerActionCall = {
+  /** Action type, e.g. 'FocusBindingSite', 'AddAnnotationTrack'. */
+  type: string;
+  /** Arguments for the action; shape depends on type. */
+  args?: {
+    [key: string]: any;
+  };
+};
+export type SuggestedAction = {
+  /** Short chip text, e.g. 'Show these PTMs on the MSA'. */
+  label: string;
+  /** The molstar action to run when clicked. */
+  action: ViewerActionCall;
+};
+export type TraceEntry = {
+  tool: string;
+  args?: {
+    [key: string]: any;
+  };
+  ok?: boolean;
+  summary?: string;
+};
+export type AssistantResult = {
+  kind: string;
+  answer_markdown?: string | null;
+  data?: {
+    [key: string]: any;
+  } | null;
+  summary?: string | null;
+  clarification?: string | null;
+  reason?: string | null;
+  cards?: ActionCard[];
+  queries?: QuerySpec[];
+  entities?: EntityRef[];
+  viewer_actions?: ViewerActionCall[];
+  suggested_actions?: SuggestedAction[];
+  dropped_actions?: {
+    [key: string]: any;
+  }[];
+  validation?: {
+    [key: string]: {
+      [key: string]: any;
+    };
+  };
+  trace?: TraceEntry[];
+  meta?: {
+    [key: string]: any;
+  } | null;
+};
+export type AssistantQueryRequest = {
+  text: string;
+  page_context?: {
+    [key: string]: any;
+  } | null;
+};
+export type QueryLogBeacon = {
+  source: string;
+  text: string;
+  context?: {
+    [key: string]: any;
+  } | null;
+};
 export const {
   useGetTaxonomyTreeQuery,
   useListStructuresQuery,
@@ -1276,6 +1574,7 @@ export const {
   useListLigandOptionsQuery,
   useGetCanonicalBindingSiteQuery,
   useGetPolymerLigandNeighborhoodsQuery,
+  useGetPartnerCanonicalSiteQuery,
   useAlignSequenceMutation,
   useGetMasterProfileQuery,
   useGetVariantsAtPositionQuery,
@@ -1284,9 +1583,12 @@ export const {
   useGetVariantStatsQuery,
   useGetModificationsForFamilyQuery,
   useGetModificationsAtPositionQuery,
+  useResolveAnnotationTrackMutation,
   useNlQueryToFiltersMutation,
   useNlQueryToViewerActionsMutation,
   useNlQueryGlobalMutation,
+  useAssistantQueryMutation,
+  useAssistantQueryLogMutation,
   useHealthHealthGetQuery,
   useIngestStatusIngestStatusGetQuery,
   useBootstrapStatusBootstrapStatusGetQuery,
