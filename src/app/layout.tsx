@@ -55,6 +55,8 @@ export default function RootLayout({
       <head>
         {/* The theme, set before first paint. */}
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
+        {/* Visit counting; a no-op unless the deployment sets a website id (app/visits.js/route.ts). */}
+        <script defer src="/visits.js" />
       </head>
       {/* The shell: the rail, then the desk. A page fills the desk (h-full) and lays its cards
           on it, or scrolls inside it. */}
