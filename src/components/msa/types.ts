@@ -18,6 +18,7 @@ export interface MSAHandle {
   applyPositionColors: (colors: Record<number, string>) => void;
   applyCellColors: (colors: Record<string, string>) => void;
   clearPositionColors: () => void;
-  /** Select a structural residue by chainKey and MSA master index */
-  selectResidueByChainKey: (chainKey: string, masterIdx: number, authSeqId: number) => void;
+  /** Select a structural residue by chainKey and MSA master index. `additive` (a Shift-click)
+   *  adds it to what is selected, or takes it out; otherwise it replaces the selection. */
+  selectResidueByChainKey: (chainKey: string, masterIdx: number, authSeqId: number, additive?: boolean) => void;
 }

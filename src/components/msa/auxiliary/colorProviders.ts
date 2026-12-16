@@ -1,5 +1,5 @@
 import type { ChainAnnotationData, ChainVisibility } from '@/store/slices/annotationsSlice';
-import type { TrackEntry, PaintSpec } from '@/store/slices/annotationTracksSlice';
+import { countShades, type TrackEntry, type PaintSpec } from '@/store/slices/annotationTracksSlice';
 import {
   resolveLigandColor,
   resolveVariantColor,
@@ -65,8 +65,9 @@ export const AUX_COLOR_PROVIDERS: Record<ChainScopedKind, AuxColorProvider> = {
 };
 
 /** Paint cells for a track row. Reads resolved positions from the track entry
- *  and applies the PaintSpec — flat (one color all cells) or byField (look up
- *  a categorical field on each matched record and map via the palette). */
+ *  and applies the PaintSpec — flat (one color all cells), byCount (a shade per
+ *  number of matched records) or byField (look up a categorical field on each
+ *  matched record and map via the palette). */
 export function computeTrackCells(entry: TrackEntry): AuxColorCell[] {
   if (!entry.resolved || !entry.visibility.visible) return [];
   const paint = entry.spec.paint;
@@ -75,10 +76,15 @@ export function computeTrackCells(entry: TrackEntry): AuxColorCell[] {
     return entry.resolved.map(p => ({ masterIndex: p.master_index, color: paint.color }));
   }
 
+  const DEFAULT = '#9ca3af';
+  if (paint.kind === 'byCount') {
+    const shades = countShades(entry.resolved);
+    return entry.resolved.map(p => ({ masterIndex: p.master_index, color: shades.get(p.match_count) ?? DEFAULT }));
+  }
+
   // byField: pick the first matched record at the position, read the field,
   // map to a color. Positions whose field value isn't in the palette fall
   // through to a default gray.
-  const DEFAULT = '#9ca3af';
   return entry.resolved.map(p => {
     const rec = p.matched_records[0];
     const val = rec ? rec[paint.field] : null;

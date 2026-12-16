@@ -70,7 +70,33 @@ export type FilterSpec =
 
 export type PaintSpec =
   | { kind: 'flat'; color: string }
-  | { kind: 'byField'; field: string; palette: Record<string, string> };
+  | { kind: 'byField'; field: string; palette: Record<string, string> }
+  // Shaded by the number of matched records at each position (COUNT_RAMP, pale = few).
+  | { kind: 'byCount' };
+
+/** Pale to dark: the fewest records at a position to the most. The same four colours the
+ *  assistant uses for residue sets coloured by count (selection.py, _RAMP in the backend). */
+export const COUNT_RAMP = ['#FDCC8A', '#FC8D59', '#E34A33', '#B30000'];
+
+/** A colour of COUNT_RAMP for each distinct match_count of a resolved track: evenly spread when
+ *  there are few distinct counts, by quartile of the positions when there are many (counts are
+ *  skewed by hotspots, and equal steps would leave nearly everything in the palest shade). */
+export function countShades(positions: ResolvedPosition[]): Map<number, string> {
+  const ordered = positions.map(p => p.match_count).sort((a, b) => a - b);
+  const distinct = Array.from(new Set(ordered));
+  const last = COUNT_RAMP.length - 1;
+  const out = new Map<number, string>();
+  if (distinct.length === 1) {
+    out.set(distinct[0], COUNT_RAMP[2]);
+  } else if (distinct.length <= COUNT_RAMP.length) {
+    distinct.forEach((v, i) => out.set(v, COUNT_RAMP[Math.round((i * last) / (distinct.length - 1))]));
+  } else {
+    for (const v of distinct) {
+      out.set(v, COUNT_RAMP[Math.min(last, Math.floor((ordered.indexOf(v) * COUNT_RAMP.length) / ordered.length))]);
+    }
+  }
+  return out;
+}
 
 // ============================================================
 // Track + state
@@ -83,6 +109,10 @@ export interface AnnotationTrack {
   filters: FilterSpec;
   paint: PaintSpec;
   source: 'user' | 'ai';
+  /** Chain keys (lib/chain_key) the track paints in 3D. Absent: every visible chain of its
+   *  family, as always. Set by the assistant when the user names one structure on stage
+   *  ("paint structure 2 by ..."); the track's own row in the sequence view is unaffected. */
+  chains?: string[];
 }
 
 export interface ResolvedPosition {
@@ -144,8 +174,11 @@ export function trackIdFor(
   family: Family,
   filters: FilterSpec,
   paint: PaintSpec,
+  chains?: string[],
 ): string {
-  return 'track_' + hashString(JSON.stringify(canonicalize({ family, filters, paint })));
+  // The scope is part of the identity only when there is one, so unscoped tracks keep their ids.
+  const scope = chains?.length ? { chains: [...chains].sort() } : {};
+  return 'track_' + hashString(JSON.stringify(canonicalize({ family, filters, paint, ...scope })));
 }
 
 // ============================================================
@@ -167,10 +200,12 @@ export const annotationTracksSlice = createSlice({
         filters: FilterSpec;
         paint: PaintSpec;
         source?: 'user' | 'ai';
+        chains?: string[];
       }>,
     ) => {
       const { label, family, filters, paint, source = 'user' } = action.payload;
-      const id = trackIdFor(family, filters, paint);
+      const chains = action.payload.chains?.length ? action.payload.chains : undefined;
+      const id = trackIdFor(family, filters, paint, chains);
       if (state.tracks[id]) {
         state.tracks[id].spec.label = label;
         // Upgrade an existing user track to 'ai' provenance if re-dispatched
@@ -179,7 +214,7 @@ export const annotationTracksSlice = createSlice({
         return;
       }
       state.tracks[id] = {
-        spec: { id, label, family, filters, paint, source },
+        spec: { id, label, family, filters, paint, source, ...(chains ? { chains } : {}) },
         resolved: null,
         isLoading: false,
         error: null,

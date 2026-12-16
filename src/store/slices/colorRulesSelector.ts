@@ -155,6 +155,8 @@ export const makeSelectActiveColorRulesForSequenceIds = () =>
           if (!chainEntry.data) continue;
           if (!visible.has(chainKey)) continue;
           if (chainEntry.data.family !== entry.spec.family) continue;
+          // A track the assistant made for one structure on stage paints only that chain.
+          if (entry.spec.chains?.length && !entry.spec.chains.includes(chainKey)) continue;
           // Scope a structure-pinned binding_contacts track to only its source
           // structures' chains, so a per-structure pocket doesn't smear its
           // contacts onto every aligned chain of the same family.

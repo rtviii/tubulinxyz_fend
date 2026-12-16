@@ -4,7 +4,7 @@
 // (ResizableMSAContainer) behind the same props and the same imperative handle, so the panel
 // above it and the Mol* sync around it are unchanged.
 //
-// Layout: a head that stays put (the overview strip over the position ruler) and, under it, ONE
+// Layout: a head that stays put (the window slider over the position ruler) and, under it, ONE
 // vertical scroller holding the label gutter and the grid canvas side by side. The two share row
 // heights and scroll together natively, so labels cannot drift from their rows. The row the
 // pointer is on in the grid is marked in the gutter too (data-hov), so the hover band runs
@@ -14,8 +14,9 @@
 // lives in refs and is drawn in one requestAnimationFrame; React renders only on layout changes.
 //
 // Pointer: drag pans, ctrl/cmd + wheel zooms about the cursor, a sideways wheel pans, a click
-// reports the residue (a drag does not), dragging the ruler selects a range, double-clicking the
-// selection zooms to it, Esc clears it. The overview's window drags and resizes.
+// reports the residue and whether Shift was held (a drag does not), dragging the ruler selects a
+// range and reports it on release, double-clicking the selection zooms to it, Esc clears it. The
+// overview's window drags and resizes.
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { MSALabels } from '../MSALabels';
@@ -31,7 +32,12 @@ export interface SequenceCanvasProps {
   showLabels?: boolean;
   onResidueHover?: (seqId: string, position: number) => void;
   onResidueLeave?: () => void;
-  onResidueClick?: (seqId: string, position: number) => void;
+  /** `additive`: Shift was held, so the residue joins the selection instead of replacing it. */
+  onResidueClick?: (seqId: string, position: number, additive: boolean) => void;
+  /** The ruler's range once its drag ends; 0-based columns, inclusive. */
+  onRangeSelect?: (start: number, end: number) => void;
+  /** The ruler's range was dropped (a click on the ruler, or Esc). */
+  onRangeClear?: () => void;
   onDisplayRangeChange?: (start: number, end: number) => void;
   onContextMenu?: (e: React.MouseEvent) => void;
 
@@ -65,14 +71,18 @@ export interface SequenceCanvasHandle {
   clearHighlight: () => void;
   /** The pinned residue: stays until cleared. */
   setSelectionHighlight: (row: number, column: number) => void;
+  /** Every selected residue; the last one is the pin (it carries the column line and the flag). */
+  setSelectionCells: (cells: Array<{ row: number; column: number }>) => void;
   clearSelectionHighlight: () => void;
+  /** Drop the ruler's range without reporting it. */
+  clearRangeSelection: () => void;
   applyPositionColors: (colors: Record<number, string>) => void;
   /** `{ "row-column": colour }`; a colour may be a hex or a `var(--token)`. */
   applyCellColors: (colors: Record<string, string>) => void;
   clearPositionColors: () => void;
 }
 
-const MINI_H = 30;
+const MINI_H = 16; // the window slider; it used to be 30 with a per-column variability bar plot
 const RULER_H = 20;
 const HEAD_H = MINI_H + RULER_H;
 const HANDLE_W = 4;
@@ -90,6 +100,7 @@ interface View {
   b: number; // one past the last
   hl: { c0: number; c1: number; row: number | null } | null;
   pin: { row: number; col: number } | null;
+  picks: Array<{ row: number; col: number }>; // the other selected residues
   sel: { a: number; b: number } | null;
   hoverRow: number;
   cells: Map<number, Map<number, string>>;
@@ -152,7 +163,7 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
   live.current = { props, sequences, rowKinds, conservation, trackW, rowHeight, gridH, maxLength };
 
   const view = useRef<View>({
-    a: 0, b: maxLength, hl: null, pin: null, sel: null, hoverRow: -1,
+    a: 0, b: maxLength, hl: null, pin: null, picks: [], sel: null, hoverRow: -1,
     cells: new Map(), cols: new Map(), scheme: colorScheme, range: [1, maxLength],
   }).current;
 
@@ -271,54 +282,42 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
       }
     }
 
-    // ── The head: overview strip, then the ruler ──
+    // ── The head: the window slider over the whole alignment, then the ruler ──
     const h = fit(head, W, HEAD_H);
     const MX = (c: number) => snap((c / N) * W);
     const miniStep = tickStep(W / N);
-    h.font = mono(400, 8.5);
+    h.font = mono(400, 8);
     for (let p = miniStep; p <= N; p += miniStep) {
       const x = MX(p - 0.5);
       h.fillStyle = K.line;
-      h.fillRect(x, 12, 1, MINI_H - 12);
+      h.fillRect(x, MINI_H - 4, 1, 3);
       h.fillStyle = K.ink4;
       h.fillText(String(p), x, 6);
     }
-    if (cons) {
-      // How much each column varies among the reference sequences.
-      h.fillStyle = K.ink4;
-      h.globalAlpha = 0.75;
-      for (let c = 0; c < Math.min(N, cons.length); c++) {
-        const v = cons.top[c] > 0 ? 1 - cons.top[c] : 0;
-        if (v <= 0) continue;
-        const bh = 2 + v * 12;
-        h.fillRect(MX(c), MINI_H - 2 - bh, Math.max(MX(c + 1) - MX(c), 1), bh);
-      }
-      h.globalAlpha = 1;
-    }
     h.fillStyle = K.line;
-    h.fillRect(0, MINI_H - 2, W, 1);
+    h.fillRect(0, MINI_H - 1, W, 1);
     h.fillStyle = K.accent;
     if (view.sel) {
       const sa = Math.min(view.sel.a, view.sel.b);
       const sb = Math.max(view.sel.a, view.sel.b) + 1;
       h.fillRect(MX(sa), MINI_H - 3, Math.max(MX(sb) - MX(sa), 2), 3);
     }
-    if (view.pin) h.fillRect(MX(view.pin.col + 0.5), 12, 1, MINI_H - 12);
+    if (view.pin) h.fillRect(MX(view.pin.col + 0.5), 1, 1, MINI_H - 2);
     if (view.hl) {
       h.globalAlpha = 0.6;
-      h.fillRect(MX(view.hl.c0 + 0.5), 12, 1, MINI_H - 12);
+      h.fillRect(MX(view.hl.c0 + 0.5), 1, 1, MINI_H - 2);
       h.globalAlpha = 1;
     }
     const wx0 = MX(view.a);
     const wx1 = MX(view.b);
-    h.globalAlpha = 0.1;
-    h.fillRect(wx0, 12, wx1 - wx0, MINI_H - 13);
+    h.globalAlpha = 0.12;
+    h.fillRect(wx0, 1, wx1 - wx0, MINI_H - 3);
     h.globalAlpha = 1;
     h.strokeStyle = K.accent;
     h.lineWidth = 1;
-    h.strokeRect(wx0 + 0.5, 12.5, Math.max(wx1 - wx0 - 1, 2), MINI_H - 14);
-    h.fillRect(wx0, 16, 2, 9);
-    h.fillRect(wx1 - 2, 16, 2, 9);
+    h.strokeRect(wx0 + 0.5, 1.5, Math.max(wx1 - wx0 - 1, 2), MINI_H - 4);
+    h.fillRect(wx0, 4, 2, MINI_H - 9);
+    h.fillRect(wx1 - 2, 4, 2, MINI_H - 9);
 
     const ry = MINI_H;
     const step = tickStep(cw);
@@ -367,6 +366,18 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
       g.fillRect(x1 - 1, 0, 1, H);
       h.fillStyle = K.accent;
       h.fillRect(x0, ry + RULER_H - 2, x1 - x0, 2);
+    }
+    for (const pick of view.picks) {
+      if (pick.col < c0 || pick.col >= c1) continue;
+      const x = X(pick.col);
+      const w = Math.max(X(pick.col + 1) - x, 1);
+      g.fillStyle = K.accent;
+      g.globalAlpha = 0.18;
+      g.fillRect(x, pick.row * rowH, w, rowH);
+      g.globalAlpha = 1;
+      g.strokeStyle = K.accent;
+      g.lineWidth = 1;
+      g.strokeRect(x + 0.5, pick.row * rowH + 0.5, Math.max(w - 1, 1), rowH - 1);
     }
     if (view.pin && view.pin.col >= c0 && view.pin.col < c1) {
       const x = X(view.pin.col);
@@ -466,10 +477,22 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
     },
     setSelectionHighlight: (row, column) => {
       view.pin = { row, col: column };
+      view.picks = [];
+      requestDraw();
+    },
+    setSelectionCells: (cells) => {
+      const last = cells[cells.length - 1];
+      view.pin = last ? { row: last.row, col: last.column } : null;
+      view.picks = cells.slice(0, -1).map((c) => ({ row: c.row, col: c.column }));
       requestDraw();
     },
     clearSelectionHighlight: () => {
       view.pin = null;
+      view.picks = [];
+      requestDraw();
+    },
+    clearRangeSelection: () => {
+      view.sel = null;
       requestDraw();
     },
     applyCellColors: (colors) => {
@@ -597,14 +620,14 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
       const d = ((ev.clientX - start.x) / at.width) * (start.b - start.a);
       setView(start.a - d, start.b - d);
     };
-    const onUp = () => {
+    const onUp = (ev: MouseEvent) => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
       dragging.current = false;
       el.style.cursor = '';
       if (moved) return; // a drag is not a click
       const { sequences: seqs, rowKinds: kinds } = live.current;
-      if (row >= 0 && row < seqs.length && !isBlank(kinds[row])) live.current.props.onResidueClick?.(seqs[row].id, at.col);
+      if (row >= 0 && row < seqs.length && !isBlank(kinds[row])) live.current.props.onResidueClick?.(seqs[row].id, at.col, ev.shiftKey);
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
@@ -667,7 +690,8 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
     dragging.current = true;
     let onMove: (ev: MouseEvent) => void;
     let moved = false;
-    if (headZone(e) === 'ruler') {
+    const zone = headZone(e);
+    if (zone === 'ruler') {
       const first = columnAt(e.clientX, el).col;
       const startX = e.clientX;
       onMove = (ev) => {
@@ -699,6 +723,9 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
       if (!moved && view.sel) {
         view.sel = null; // a plain click on the ruler drops the selection
         requestDraw();
+        live.current.props.onRangeClear?.();
+      } else if (moved && view.sel && zone === 'ruler') {
+        live.current.props.onRangeSelect?.(Math.min(view.sel.a, view.sel.b), Math.max(view.sel.a, view.sel.b));
       }
     };
     window.addEventListener('mousemove', onMove);
@@ -722,6 +749,7 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
       if (e.key !== 'Escape' || !inside.current || !view.sel) return;
       view.sel = null;
       requestDraw();
+      live.current.props.onRangeClear?.();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -744,7 +772,6 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
     return (
       <div ref={outerRef} className="w-full h-full flex items-center justify-center">
         <span className="font-mono text-[10px] text-hb-ink-3">
-          <span className="text-hb-accent">~&gt; </span>
           {sequences.length === 0 ? 'waiting for sequences' : 'measuring'}
         </span>
       </div>
@@ -761,9 +788,9 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
     >
       <div className="flex flex-shrink-0 border-b border-hb-line" style={{ height: HEAD_H }}>
         {showLabels && (
-          <div className="flex-shrink-0 flex flex-col justify-between pl-3 pr-2 py-1" style={{ width: gutterW }}>
+          <div className="flex-shrink-0 flex flex-col justify-between pl-3 pr-2 py-[3px]" style={{ width: gutterW }}>
             <div className="flex items-center justify-between">
-              <span className="font-mono text-[9px] uppercase tracking-[.07em] text-hb-label-ink">Overview</span>
+              <span className="font-mono text-[9px] uppercase tracking-[.07em] text-hb-label-ink">Window</span>
               <span ref={windowRef} className="font-mono text-[9.5px] tabular-nums text-hb-ink-3" />
             </div>
             <div className="flex items-center justify-between">
@@ -783,7 +810,7 @@ export const SequenceCanvas = forwardRef<SequenceCanvasHandle, SequenceCanvasPro
         />
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar">
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
         <div className="flex">
           {showLabels && (
             <>

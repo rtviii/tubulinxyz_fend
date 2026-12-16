@@ -46,7 +46,8 @@ export interface ChainOption {
 }
 
 interface SelectedResidue {
-  seqId: string;
+  seqId: string;         // the row it was picked on (a chain's row, or one of its tracks)
+  chainKey: string;
   column: number;
   residueLetter: string;
   chainLabel: string;
@@ -395,7 +396,7 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
     // Nightingale web components must be loaded before rendering
 
     // Ref to avoid stale closure in imperative handle
-    const selectResidueImplRef = useRef<(chainKey: string, masterIdx: number, authSeqId: number) => void>(() => {});
+    const selectResidueImplRef = useRef<(chainKey: string, masterIdx: number, authSeqId: number, additive?: boolean) => void>(() => {});
 
     // Expose MSAHandle to parent
     useImperativeHandle(ref, () => ({
@@ -411,7 +412,7 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
       applyPositionColors: (c) => msaRef.current?.applyPositionColors(c),
       applyCellColors: (c) => msaRef.current?.applyCellColors(c),
       clearPositionColors: () => msaRef.current?.clearPositionColors(),
-      selectResidueByChainKey: (ck, mi, as) => selectResidueImplRef.current(ck, mi, as),
+      selectResidueByChainKey: (ck, mi, as, additive) => selectResidueImplRef.current(ck, mi, as, additive),
     }));
 
     // ── Derived family from chainId ──
@@ -520,7 +521,7 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
       displaySequences.forEach((seq, idx) => {
         if (seq.originType === 'pdb' && seq.chainRef) {
           const ck = makeChainKey(seq.chainRef.pdbId, seq.chainRef.chainId);
-          map[seq.chainRef.chainId] = { chainKey: ck, displayRow: idx };
+          map[ck] = { chainKey: ck, displayRow: idx };
         }
       });
       onChainRowMapChange(map);
@@ -600,16 +601,6 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
     const handleDisplayRangeChange = useCallback((start: number, end: number) => {
       currentRangeRef.current = [start, end];
       if (inRangeOnly) onWindowMaskChange?.(start, end);
-      // Re-flush selection highlight after nightingale redraws (range changes wipe highlight regions)
-      const sel = selectedResidueRef.current;
-      if (sel) {
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            const idx = displaySequencesRef.current.findIndex(s => s.id === sel.seqId);
-            if (idx >= 0) msaRef.current?.setSelectionHighlight(idx, sel.column);
-          });
-        });
-      }
     }, [inRangeOnly, onWindowMaskChange]);
 
     const handleInRangeToggle = useCallback((checked: boolean) => {
@@ -647,12 +638,12 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
     );
     const allPositionMappings = useAppSelector(state => state.sequenceRegistry.positionMappings);
 
-    // ── Persistent residue selection ──
-    const [selectedResidue, setSelectedResidue] = useState<SelectedResidue | null>(null);
-    const selectedResidueRef = useRef(selectedResidue);
-    selectedResidueRef.current = selectedResidue;
-    const displaySequencesRef = useRef(displaySequences);
-    displaySequencesRef.current = displaySequences;
+    // ── Persistent selection: the picked residues (a click replaces them, a Shift-click adds or
+    //    removes one) plus the column range dragged on the ruler. The last pick is the pinned
+    //    residue of the readout. Both views are redrawn from these two by applySelection. ──
+    const [picks, setPicks] = useState<SelectedResidue[]>([]);
+    const selectedResidue = picks.length > 0 ? picks[picks.length - 1] : null;
+    const rangeRef = useRef<{ a: number; b: number } | null>(null); // 0-based columns, inclusive
 
     // ── The residue under the pointer, for the title line's readout. Sources: a hover in the
     //    grid, or a hover in Molstar 3D. It changes with every pointer move, so it is pushed to
@@ -690,16 +681,17 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
       if (!viewer) return;
       const unsub = viewer.subscribeToHover(info => {
         if (!info) { setHoveredResidue(null); return; }
-        // Find a displayed structural sequence whose chainRef matches the
-        // hovered auth_asym_id. Iterate so this works for primary + aligned.
+        // Find the displayed structural sequence of the hovered chain: entry and chain both,
+        // since an aligned chain can carry the same letter as the primary one.
         const seqs = displaySequencesForHoverRef.current;
+        const hoveredKey = makeChainKey(info.pdbId, info.chainId);
         let match: MsaSequence | undefined;
         let chainKey: string | null = null;
         for (const s of seqs) {
           if (s.originType !== 'pdb' || !s.chainRef) continue;
-          if (s.chainRef.chainId !== info.chainId) continue;
+          if (makeChainKey(s.chainRef.pdbId, s.chainRef.chainId) !== hoveredKey) continue;
           match = s;
-          chainKey = makeChainKey(s.chainRef.pdbId, s.chainRef.chainId);
+          chainKey = hoveredKey;
           break;
         }
         if (!match || !chainKey || !match.chainRef) { setHoveredResidue(null); return; }
@@ -721,22 +713,77 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
     // Track last hovered residue for context menu (both structural and non-structural)
     const lastHoveredResidueRef = useRef<Omit<MSAContextMenuEvent, 'screenX' | 'screenY'> | null>(null);
 
+    const paintPicks = (list: SelectedResidue[]) => {
+      const cells = list
+        .map(p => ({ row: displaySequences.findIndex(s => s.id === p.seqId), column: p.column }))
+        .filter(c => c.row >= 0);
+      msaRef.current?.setSelectionCells(cells);
+    };
+
+    /** Set the selection, here and in Mol*. A range selects its columns on every structural row. */
+    const applySelection = (nextPicks: SelectedResidue[], nextRange: { a: number; b: number } | null) => {
+      setPicks(nextPicks);
+      rangeRef.current = nextRange;
+      paintPicks(nextPicks);
+      if (!nextRange) msaRef.current?.clearRangeSelection();
+      if (!instance) return;
+
+      const byChain = new Map<string, Set<number>>();
+      const add = (ck: string, authSeqId: number) => {
+        let ids = byChain.get(ck);
+        if (!ids) byChain.set(ck, (ids = new Set()));
+        ids.add(authSeqId);
+      };
+      for (const p of nextPicks) add(p.chainKey, p.authSeqId);
+      if (nextRange) {
+        for (const s of displaySequences) {
+          if (s.originType !== 'pdb' || !s.chainRef) continue;
+          const ck = makeChainKey(s.chainRef.pdbId, s.chainRef.chainId);
+          const mapping = ck === sequenceKey ? positionMapping : allPositionMappings[ck];
+          if (!mapping) continue;
+          for (let c = nextRange.a; c <= nextRange.b; c += 1) {
+            const authSeqId = mapping[c + 1];
+            if (authSeqId != null) add(ck, authSeqId);
+          }
+        }
+      }
+
+      instance.viewer.clearSelection();
+      byChain.forEach((ids, ck) => {
+        const authSeqIds = Array.from(ids);
+        if (ck === sequenceKey) {
+          instance.selectResidues(authAsymIdFromChainKey(ck), authSeqIds);
+          return;
+        }
+        const aligned = alignedStructures.find(a => makeChainKey(a.sourcePdbId, a.sourceChainId) === ck);
+        if (aligned) instance.selectAlignedResidues(aligned.targetChainId, aligned.id, aligned.sourceChainId, authSeqIds);
+      });
+    };
+
+    /** A click on a residue, in the grid or in 3D. */
+    const pickResidue = (residue: SelectedResidue, additive: boolean) => {
+      const same = (p: SelectedResidue) => p.seqId === residue.seqId && p.column === residue.column;
+      if (additive) {
+        applySelection(picks.some(same) ? picks.filter(p => !same(p)) : [...picks, residue], rangeRef.current);
+      } else if (picks.length === 1 && same(picks[0]) && !rangeRef.current) {
+        applySelection([], null); // clicking the one pinned residue again unpins it
+      } else {
+        applySelection([residue], null);
+      }
+    };
+
+    const handleRangeSelect = (start: number, end: number) => applySelection([], { a: start, b: end });
+    const handleRangeClear = () => applySelection(picks, null);
+    const clearSelection = () => applySelection([], null);
+
     // Clear selection on chain or family change
     useEffect(() => {
-      setSelectedResidue(null);
-      msaRef.current?.clearSelectionHighlight();
-      instance?.viewer.clearSelection();
+      clearSelection();
     }, [chainId, family]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    // Recompute selection highlight row when displaySequences changes (e.g. Reference toggle)
+    // Recompute the selection's rows when displaySequences changes (e.g. Reference toggle)
     useEffect(() => {
-      if (!selectedResidue) return;
-      const idx = displaySequences.findIndex(s => s.id === selectedResidue.seqId);
-      if (idx >= 0) {
-        msaRef.current?.setSelectionHighlight(idx, selectedResidue.column);
-      } else {
-        msaRef.current?.clearSelectionHighlight();
-      }
+      paintPicks(picks);
     }, [displaySequences]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Resolve auxiliary sequence IDs to their parent primary sequence
@@ -820,7 +867,7 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
     const DOUBLE_CLICK_MS = 300;
 
     const handleResidueClick = useCallback(
-      (seqId: string, position: number) => {
+      (seqId: string, position: number, additive: boolean) => {
         const resolvedId = resolveToParent(seqId);
         const seq = displaySequences.find(s => s.id === resolvedId);
         if (!seq || seq.originType !== 'pdb' || !seq.chainRef) return;
@@ -847,96 +894,38 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
           if (!isVisible) {
             const WINDOW = 15;
             msaRef.current?.jumpToRange(Math.max(1, masterIdx - WINDOW), masterIdx + WINDOW);
-            // Re-flush selection highlight after range change (nightingale redraw wipes regions)
-            if (selectedResidue) {
-              const selIdx = displaySequences.findIndex(s => s.id === selectedResidue.seqId);
-              if (selIdx >= 0) {
-                requestAnimationFrame(() => msaRef.current?.setSelectionHighlight(selIdx, selectedResidue.column));
-              }
-            }
           }
           if (instance) instance.focusResidue(authAsymId, authSeqId);
           return;
         }
         lastMSAClickRef.current = { seqId, position, time: now };
 
-        // Toggle: clicking the same cell deselects
-        if (selectedResidue && selectedResidue.seqId === seqId && selectedResidue.column === position) {
-          setSelectedResidue(null);
-          msaRef.current?.clearSelectionHighlight();
-          instance?.viewer.clearSelection();
-        } else {
-          const residueLetter = seq.sequence[position] ?? '?';
-          const seqIdx = displaySequences.findIndex(s => s.id === seqId);
-          setSelectedResidue({
-            seqId,
-            column: position,
-            residueLetter,
-            chainLabel: `${seq.chainRef.pdbId}:${seq.chainRef.chainId}`,
-            authSeqId,
-          });
-          // Highlight selection in MSA
-          if (seqIdx >= 0) msaRef.current?.setSelectionHighlight(seqIdx, position);
-
-          // Select in Molstar (clear everything first to ensure single selection across all chains)
-          if (instance) {
-            instance.viewer.clearSelection();
-            if (ck === sequenceKey) {
-              instance.selectResidue(authAsymId, authSeqId);
-            } else {
-              const aligned = alignedStructures.find(
-                a => makeChainKey(a.sourcePdbId, a.sourceChainId) === ck
-              );
-              if (aligned) {
-                instance.selectAlignedResidue(aligned.targetChainId, aligned.id, aligned.sourceChainId, authSeqId);
-              }
-            }
-          }
-        }
+        pickResidue({
+          seqId,
+          chainKey: ck,
+          column: position,
+          residueLetter: seq.sequence[position] ?? '?',
+          chainLabel: `${seq.chainRef.pdbId}:${seq.chainRef.chainId}`,
+          authSeqId,
+        }, additive);
       },
-      [displaySequences, instance, positionMapping, sequenceKey, allPositionMappings, selectedResidue, alignedStructures, resolveToParent]
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [displaySequences, instance, positionMapping, sequenceKey, allPositionMappings, picks, alignedStructures, resolveToParent]
     );
 
-    // Imperative select from Molstar click
-    selectResidueImplRef.current = (ck: string, masterIdx: number, authSeqId: number) => {
+    // Imperative select from a Molstar click
+    selectResidueImplRef.current = (ck: string, masterIdx: number, authSeqId: number, additive = false) => {
       const column = masterIdx - 1; // convert 1-based master to 0-based column
       const seq = displaySequences.find(s => s.id === ck);
       if (!seq || seq.originType !== 'pdb' || !seq.chainRef) return;
-      const seqIdx = displaySequences.indexOf(seq);
-
-      // Toggle if same residue
-      if (selectedResidue && selectedResidue.seqId === ck && selectedResidue.column === column) {
-        setSelectedResidue(null);
-        msaRef.current?.clearSelectionHighlight();
-        instance?.viewer.clearSelection();
-        return;
-      }
-
-      const residueLetter = seq.sequence[column] ?? '?';
-      setSelectedResidue({
+      pickResidue({
         seqId: ck,
+        chainKey: ck,
         column,
-        residueLetter,
+        residueLetter: seq.sequence[column] ?? '?',
         chainLabel: `${seq.chainRef.pdbId}:${seq.chainRef.chainId}`,
         authSeqId,
-      });
-      if (seqIdx >= 0) msaRef.current?.setSelectionHighlight(seqIdx, column);
-
-      // Select in Molstar
-      if (instance) {
-        instance.viewer.clearSelection();
-        const authAsymId = authAsymIdFromChainKey(ck);
-        if (ck === sequenceKey) {
-          instance.selectResidue(authAsymId, authSeqId);
-        } else {
-          const aligned = alignedStructures.find(
-            a => makeChainKey(a.sourcePdbId, a.sourceChainId) === ck
-          );
-          if (aligned) {
-            instance.selectAlignedResidue(aligned.targetChainId, aligned.id, aligned.sourceChainId, authSeqId);
-          }
-        }
-      }
+      }, additive);
     };
 
     // ── Context menu on right-click ──
@@ -950,12 +939,6 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
       [onResidueContextMenu]
     );
 
-
-    const clearSelection = () => {
-      setSelectedResidue(null);
-      msaRef.current?.clearSelectionHighlight();
-      instance?.viewer.clearSelection();
-    };
 
     // The card's title line: what the view is, the residue readout, then the controls.
     const loaded = !!family && maxLength > 0 && isAligned;
@@ -971,7 +954,7 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
             {FAMILY_GREEK[family!] ? `${FAMILY_GREEK[family!]}-tubulin` : formatFamilyShort(family!)} &middot; {maxLength} columns
           </span>
         )}
-        <ResidueReadout ref={readoutRef} selected={loaded ? selectedResidue : null} onClear={clearSelection} />
+        <ResidueReadout ref={readoutRef} selected={loaded ? selectedResidue : null} count={picks.length} onClear={clearSelection} />
         <div className="flex-1 min-w-0" />
         {loaded && (
           <MSAToolbar
@@ -996,7 +979,6 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
           {titleLine}
           <div className="flex-1 flex items-center justify-center">
             <span className="font-mono text-[10px] text-hb-ink-3">
-              <span className="text-hb-accent">~&gt; </span>
               {!family ? 'this chain has no tubulin family' : 'aligning to the reference'}
             </span>
           </div>
@@ -1020,6 +1002,8 @@ export const SequenceAlignmentPanel = forwardRef<MSAHandle, SequenceAlignmentPan
             onResidueHover={handleResidueHover}
             onResidueLeave={handleResidueLeave}
             onResidueClick={handleResidueClick}
+            onRangeSelect={handleRangeSelect}
+            onRangeClear={handleRangeClear}
             onContextMenu={handleContextMenu}
             onDisplayRangeChange={handleDisplayRangeChange}
             visibleChainKeys={visibleChainKeys}
@@ -1053,8 +1037,8 @@ const AA3: Record<string, string> = {
  *  3D). With nothing hovered it shows the pinned residue, in the accent ink and with a way to
  *  unpin it; with neither, a prompt. The hovered residue arrives through the handle, so a pointer
  *  move re-renders this and nothing else. */
-const ResidueReadout = forwardRef<ReadoutHandle, { selected: SelectedResidue | null; onClear: () => void }>(
-  function ResidueReadout({ selected, onClear }, ref) {
+const ResidueReadout = forwardRef<ReadoutHandle, { selected: SelectedResidue | null; count: number; onClear: () => void }>(
+  function ResidueReadout({ selected, count, onClear }, ref) {
     const [hovered, setHovered] = useState<ReadoutResidue | null>(null);
     useImperativeHandle(ref, () => ({ show: setHovered }), []);
 
@@ -1089,8 +1073,8 @@ const ResidueReadout = forwardRef<ReadoutHandle, { selected: SelectedResidue | n
         )}
         {pinned && (
           <>
-            <span className="q">&middot; pinned</span>
-            <button type="button" onClick={onClear} className="hb-icon-btn" style={{ width: 14, height: 14 }} title="Unpin this residue">
+            <span className="q">&middot; {count > 1 ? `${count} selected` : 'pinned'}</span>
+            <button type="button" onClick={onClear} className="hb-icon-btn" style={{ width: 14, height: 14 }} title={count > 1 ? 'Clear the selection' : 'Unpin this residue'}>
               <X size={9} strokeWidth={1.5} />
             </button>
           </>

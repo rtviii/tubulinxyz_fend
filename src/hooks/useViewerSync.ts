@@ -13,6 +13,16 @@ import {
     selectActiveMonomerChainId,
     selectAlignedStructuresForActiveChain,
 } from '@/components/molstar/state/selectors';
+import type { ResidueColoring } from '@/components/molstar/core/types';
+
+/** Paint that is not an annotation rule (a consensus site), laid under the rules in the same
+ *  applyColorscheme call. `primary` is for the loaded entry, `aligned` is keyed by the chain
+ *  key of an aligned chain, and `key` changes exactly when the content does. */
+export interface PaintOverlay {
+    primary: ResidueColoring[];
+    aligned: Record<string, ResidueColoring[]>;
+    key: string;
+}
 
 interface UseViewerSyncOptions {
     chainKey: string;
@@ -21,7 +31,7 @@ interface UseViewerSyncOptions {
     visibleSequenceIds: string[];
     /** The full display sequences array (including auxiliaries) for auxiliary color computation */
     displaySequences?: Array<Pick<MsaSequence, 'id' | 'originType' | 'parentSequenceId' | 'layerType' | 'sequence'>>;
-    /** Maps auth_asym_id -> { chainKey, displayRow } for all structural chains in the MSA */
+    /** Maps chain key -> { chainKey, displayRow } for all structural chains in the MSA */
     chainRowMap?: Record<string, { chainKey: string; displayRow: number }>;
     /** Chain keys whose parent PDB row is expanded in the MSA. When expanded, the
      *  annotation overpaint is dropped from the principal row in the MSA so that the
@@ -29,12 +39,14 @@ interface UseViewerSyncOptions {
      *  Molstar 3D overpaint is unaffected. */
     expandedChainKeys?: Set<string>;
     /** Called when a Molstar click selects a residue (single click) */
-    onMolstarResidueSelect?: (chainKey: string, masterIdx: number, authSeqId: number) => void;
+    onMolstarResidueSelect?: (chainKey: string, masterIdx: number, authSeqId: number, additive: boolean) => void;
+    /** Paint laid under the annotation rules in 3D (see PaintOverlay). */
+    overlay?: PaintOverlay;
 }
 
 const selectRulesForVisible = makeSelectActiveColorRulesForSequenceIds();
 
-export function useViewerSync({ chainKey, molstarInstance, msaRef, visibleSequenceIds, displaySequences, chainRowMap, expandedChainKeys, onMolstarResidueSelect }: UseViewerSyncOptions) {
+export function useViewerSync({ chainKey, molstarInstance, msaRef, visibleSequenceIds, displaySequences, chainRowMap, expandedChainKeys, onMolstarResidueSelect, overlay }: UseViewerSyncOptions) {
     // Derive a content-stable key from the expanded set for effect deps (same reasoning
     // as hiddenChainKeysKey below: comparing Sets by reference would trigger every render).
     const expandedChainKeysKey = useMemo(
@@ -115,7 +127,8 @@ export function useViewerSync({ chainKey, molstarInstance, msaRef, visibleSequen
     // All position mappings (must be declared before effects that use it)
     const allPositionMappings = useAppSelector(state => state.sequenceRegistry.positionMappings);
 
-    // Reverse mappings for ALL chains keyed by auth_asym_id
+    // Reverse mappings for ALL chains, keyed by chain key (entry + chain). They were keyed by
+    // chain letter once, and an aligned 6S8L:A then overwrote the active 1JFF:A.
     const chainRowMapRef = useRef(chainRowMap);
     chainRowMapRef.current = chainRowMap;
 
@@ -123,13 +136,12 @@ export function useViewerSync({ chainKey, molstarInstance, msaRef, visibleSequen
     useEffect(() => {
         const result: Record<string, Record<number, number>> = {};
         // Primary chain
-        const primaryAuth = authAsymIdFromChainKey(chainKey);
         if (positionMapping) {
             const map: Record<number, number> = {};
             for (const [masterStr, authSeqId] of Object.entries(positionMapping)) {
                 map[authSeqId] = parseInt(masterStr, 10);
             }
-            result[primaryAuth] = map;
+            result[chainKey] = map;
         }
         // Aligned chains
         for (const a of alignedStructuresRef.current) {
@@ -140,7 +152,7 @@ export function useViewerSync({ chainKey, molstarInstance, msaRef, visibleSequen
                 for (const [masterStr, authSeqId] of Object.entries(aMapping)) {
                     map[authSeqId] = parseInt(masterStr, 10);
                 }
-                result[a.sourceChainId] = map;
+                result[aKey] = map;
             }
         }
         allAuthToMasterRef.current = result;
@@ -183,6 +195,8 @@ export function useViewerSync({ chainKey, molstarInstance, msaRef, visibleSequen
     molstarRef.current = molstarInstance;
     const ligandOverridesRef = useRef(ligandOverrides);
     ligandOverridesRef.current = ligandOverrides;
+    const overlayRef = useRef(overlay);
+    overlayRef.current = overlay;
 
     const runColorSync = useCallback(async () => {
         if (colorSyncInFlightRef.current) {
@@ -201,14 +215,16 @@ export function useViewerSync({ chainKey, molstarInstance, msaRef, visibleSequen
             if (!instance) return;
 
             // --- Primary chain Molstar colors ---
+            // The overlay goes first: where a rule paints the same residue, the rule wins.
+            const overlayNow = overlayRef.current;
             const primaryRules = rules.filter(r => r.chainKey === ck);
-            const primaryColorings = primaryRules.flatMap(rule =>
+            const primaryColorings = (overlayNow?.primary ?? []).concat(primaryRules.flatMap(rule =>
                 rule.residues.map(r => ({
                     chainId: r.chainId,
                     authSeqId: r.authSeqId,
                     color: Color(parseInt(rule.color.replace('#', ''), 16)),
                 }))
-            );
+            ));
 
             if (primaryColorings.length > 0) {
                 await instance.applyColorscheme('annotations', primaryColorings, { skipReapplyMasks: true });
@@ -241,13 +257,13 @@ export function useViewerSync({ chainKey, molstarInstance, msaRef, visibleSequen
                 if (!a.visible) continue;
                 const aKey = makeChainKey(a.sourcePdbId, a.sourceChainId);
                 const aRules = alignedRulesByKey.get(aKey) ?? [];
-                const colorings = aRules.flatMap(rule =>
+                const colorings = (overlayNow?.aligned[aKey] ?? []).concat(aRules.flatMap(rule =>
                     rule.residues.map(r => ({
                         chainId: r.chainId,
                         authSeqId: r.authSeqId,
                         color: Color(parseInt(rule.color.replace('#', ''), 16)),
                     }))
-                );
+                ));
                 await instance.applyColorschemeToAligned(a.targetChainId, a.id, colorings);
             }
 
@@ -371,7 +387,7 @@ export function useViewerSync({ chainKey, molstarInstance, msaRef, visibleSequen
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [colorRules, molstarInstance, chainKey, alignedIds,
-        ligandOverrides, variantOverrides, modificationOverrides]);
+        ligandOverrides, variantOverrides, modificationOverrides, overlay?.key]);
 
     // ============================================================
     // Click handlers
@@ -379,31 +395,25 @@ export function useViewerSync({ chainKey, molstarInstance, msaRef, visibleSequen
 
     const windowMaskTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const lastClickTimeRef = useRef<number>(0);
-    const lastClickInfoRef = useRef<{ chainId: string; authSeqId: number } | null>(null);
+    const lastClickInfoRef = useRef<{ pdbId: string; chainId: string; authSeqId: number } | null>(null);
     const DOUBLE_CLICK_MS = 300;
 
     const onMolstarResidueSelectRef = useRef(onMolstarResidueSelect);
     onMolstarResidueSelectRef.current = onMolstarResidueSelect;
 
     // Single click in Molstar: select the residue (MSA + Molstar)
-    const handleMolstarSingleClick = useCallback((chainId: string, authSeqId: number) => {
-        const reverseMap = allAuthToMasterRef.current[chainId];
-        if (!reverseMap) return;
-        const masterIdx = reverseMap[authSeqId];
+    const handleMolstarSingleClick = useCallback((ck: string, authSeqId: number, additive: boolean) => {
+        const masterIdx = allAuthToMasterRef.current[ck]?.[authSeqId];
         if (masterIdx === undefined) return;
-
-        const rowInfo = chainRowMapRef.current?.[chainId];
-        const ck = rowInfo?.chainKey ?? makeChainKey('', chainId);
-        onMolstarResidueSelectRef.current?.(ck, masterIdx, authSeqId);
+        onMolstarResidueSelectRef.current?.(ck, masterIdx, authSeqId, additive);
     }, []);
 
     // Track visible MSA range for skip-if-visible logic
     const visibleRangeRef = useRef<[number, number] | null>(null);
 
     // Double click in Molstar: focus camera + MSA range adjustment (only if off-screen)
-    const handleMolstarDoubleClick = useCallback((chainId: string, authSeqId: number) => {
-        const reverseMap = allAuthToMasterRef.current[chainId];
-        const masterIdx = reverseMap?.[authSeqId];
+    const handleMolstarDoubleClick = useCallback((ck: string, chainId: string, authSeqId: number) => {
+        const masterIdx = allAuthToMasterRef.current[ck]?.[authSeqId];
 
         if (masterIdx !== undefined && msaRef.current) {
             const range = visibleRangeRef.current;
@@ -432,12 +442,14 @@ export function useViewerSync({ chainKey, molstarInstance, msaRef, visibleSequen
             const lastInfo = lastClickInfoRef.current;
             const isDoubleClick =
                 now - last < DOUBLE_CLICK_MS &&
+                lastInfo?.pdbId === info.pdbId &&
                 lastInfo?.chainId === info.chainId &&
                 lastInfo?.authSeqId === info.authSeqId;
             lastClickTimeRef.current = now;
             lastClickInfoRef.current = info;
-            if (isDoubleClick) handleMolstarDoubleClick(info.chainId, info.authSeqId);
-            else handleMolstarSingleClick(info.chainId, info.authSeqId);
+            const ck = makeChainKey(info.pdbId, info.chainId);
+            if (isDoubleClick) handleMolstarDoubleClick(ck, info.chainId, info.authSeqId);
+            else handleMolstarSingleClick(ck, info.authSeqId, info.shift);
         });
         return unsubscribe;
     }, [molstarInstance, handleMolstarSingleClick, handleMolstarDoubleClick]);
@@ -447,19 +459,17 @@ export function useViewerSync({ chainKey, molstarInstance, msaRef, visibleSequen
     // ============================================================
 
     // Track last hovered Molstar residue for context menu
-    const lastHoveredMolstarResidueRef = useRef<{ chainId: string; authSeqId: number; masterIdx: number; position3d?: [number, number, number]; pageCoords?: [number, number] } | null>(null);
+    const lastHoveredMolstarResidueRef = useRef<{ chainKey: string; chainId: string; authSeqId: number; masterIdx: number; position3d?: [number, number, number]; pageCoords?: [number, number] } | null>(null);
 
-    const handleMolstarHover = useCallback((chainId: string, authSeqId: number, position3d?: [number, number, number], pageCoords?: [number, number]) => {
-        // Look up masterIdx from any chain's reverse mapping
-        const reverseMap = allAuthToMasterRef.current[chainId];
-        if (!reverseMap) return;
-        const masterIdx = reverseMap[authSeqId];
+    const handleMolstarHover = useCallback((ck: string, chainId: string, authSeqId: number, position3d?: [number, number, number], pageCoords?: [number, number]) => {
+        // Look up masterIdx from the hovered chain's reverse mapping
+        const masterIdx = allAuthToMasterRef.current[ck]?.[authSeqId];
         if (masterIdx === undefined || !msaRef.current) return;
 
-        lastHoveredMolstarResidueRef.current = { chainId, authSeqId, masterIdx, position3d, pageCoords };
+        lastHoveredMolstarResidueRef.current = { chainKey: ck, chainId, authSeqId, masterIdx, position3d, pageCoords };
 
         // Look up the display row for this chain
-        const rowInfo = chainRowMapRef.current?.[chainId];
+        const rowInfo = chainRowMapRef.current?.[ck];
         if (rowInfo && rowInfo.displayRow >= 0) {
             // Crosshair: dim column + bold cell
             msaRef.current.setCrosshairHighlight(rowInfo.displayRow, masterIdx - 1);
@@ -517,7 +527,7 @@ export function useViewerSync({ chainKey, molstarInstance, msaRef, visibleSequen
     useEffect(() => {
         if (!molstarInstance?.viewer) return;
         const unsubscribe = molstarInstance.viewer.subscribeToHover((info) => {
-            if (info) handleMolstarHover(info.chainId, info.authSeqId, info.position3d, info.pageCoords);
+            if (info) handleMolstarHover(makeChainKey(info.pdbId, info.chainId), info.chainId, info.authSeqId, info.position3d, info.pageCoords);
             else handleMolstarHoverEnd();
         });
         return unsubscribe;
@@ -607,13 +617,13 @@ export function useViewerSync({ chainKey, molstarInstance, msaRef, visibleSequen
         const authAsymId = authAsymIdFromChainKey(chainKey);
 
         molstarInstance.clearWindowMask(authAsymId).then(async () => {
-            const primaryColorings = colorRulesRef.current
+            const primaryColorings = (overlayRef.current?.primary ?? []).concat(colorRulesRef.current
                 .filter(r => r.chainKey === chainKey)
                 .flatMap(rule => rule.residues.map(r => ({
                     chainId: r.chainId,
                     authSeqId: r.authSeqId,
                     color: Color(parseInt(rule.color.replace('#', ''), 16)),
-                })));
+                }))));
             if (primaryColorings.length > 0) {
                 await molstarInstance.applyColorscheme('annotations', primaryColorings);
             }

@@ -8,7 +8,7 @@
 // tag), then, at the far end, a count. On hover the count yields to the row's actions. A switch
 // that is off (a hidden chain, a muted layer) keeps its icon in view.
 
-import { Fragment, useRef, useEffect, useCallback, useMemo, useState } from 'react';
+import { Fragment, useContext, useRef, useEffect, useCallback, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Eye, EyeOff, X, Info } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '@/store/store';
@@ -58,11 +58,14 @@ import {
   toggleTrackVisibility,
   selectAllTracks,
   selectHoveredTrackId,
+  COUNT_RAMP,
   type Family,
   type TrackEntry,
 } from '@/store/slices/annotationTracksSlice';
 import { AddTrackDialog } from './AddTrackDialog';
 import { REFERENCE_HEAD_ID } from './types';
+import { keepGreek } from '@/components/harbor/controls';
+import { StageNumber, StageNumbersContext } from '@/lib/stageViews';
 
 interface MSALabelsProps {
   sequences: MsaSequence[];
@@ -158,6 +161,8 @@ export function MSALabels({
   const ligandOverrides = useAppSelector(selectLigandOverrides);
   const variantOverrides = useAppSelector(selectVariantOverrides);
   const modificationOverrides = useAppSelector(selectModificationOverrides);
+  // The numbers of the structures on stage (lib/stageViews), shown in front of their rows.
+  const stageNumbers = useContext(StageNumbersContext);
 
   // Which row's info pop-up is open, and where its button sits on screen. Track rows and
   // chain-scoped rows (variants / ligand / PTM) each have their own.
@@ -315,6 +320,12 @@ export function MSALabels({
               const paint = trackEntry.spec.paint;
               swatches = paint.kind === 'flat' ? (
                 <span className="hb-sw" style={{ backgroundColor: paint.color }} title={`Track paint: ${paint.color}`} />
+              ) : paint.kind === 'byCount' ? (
+                <span className="inline-flex items-center gap-px flex-shrink-0" title="Shaded by the number of records at each position: pale = few, dark = many">
+                  {COUNT_RAMP.map(c => (
+                    <span key={c} className="inline-block w-[3px] h-[7px] rounded-[1px]" style={{ backgroundColor: c }} />
+                  ))}
+                </span>
               ) : (
                 // byField: the palette's first few values
                 <span className="inline-flex items-center gap-px flex-shrink-0" title="By-field paint">
@@ -380,7 +391,7 @@ export function MSALabels({
                 title={`${seq.layerLabel ?? seq.name}${familyLoaded ? '' : ' (its family is not in this alignment)'}`}
               >
                 {swatches}
-                <span className="hb-g-sub">{kindLabel}</span>
+                <span className="hb-g-sub">{keepGreek(kindLabel)}</span>
                 <span className="hb-g-name">{which}</span>
                 {isTrackRow && trackEntry?.spec.source === 'ai' && (
                   <span className="hb-tag" title="Added by the assistant">AI</span>
@@ -471,6 +482,7 @@ export function MSALabels({
                       {'▶'}
                     </button>
                   )}
+                  {ck && stageNumbers[ck] != null && <StageNumber n={stageNumbers[ck]} />}
                   <span className="hb-pip" style={{ background: getHexForFamily(seq.family) }} />
                   <span className="hb-g-name" style={{ fontWeight: isPrimary ? 600 : 500 }}>{parsed.structure}</span>
                   {parsed.isotype && <span className="hb-tag">{parsed.isotype}</span>}

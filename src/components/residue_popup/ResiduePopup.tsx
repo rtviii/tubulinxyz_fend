@@ -10,7 +10,7 @@ import { useOrganismMap } from '@/services/organism_map';
 import type { MolstarInstance } from '@/components/molstar/services/MolstarInstance';
 import type { ResiduePopupTarget } from './types';
 import { useAppSelector, useAppDispatch } from '@/store/store';
-import { selectAllTracks, setHoveredTrack, type TrackEntry } from '@/store/slices/annotationTracksSlice';
+import { countShades, selectAllTracks, setHoveredTrack, type TrackEntry } from '@/store/slices/annotationTracksSlice';
 
 // ── Drag hook ────────────────────────────────────────────────
 
@@ -126,6 +126,8 @@ export function ResiduePopupContent({ target, onClose, onFocus, onToggleBallStic
       const paint = entry.spec.paint;
       if (paint.kind === 'flat') {
         color = paint.color;
+      } else if (paint.kind === 'byCount') {
+        color = countShades(entry.resolved).get(position.match_count) ?? color;
       } else if (paint.kind === 'byField') {
         const rec = position.matched_records[0];
         const val = rec ? rec[paint.field] : null;
@@ -182,7 +184,7 @@ export function ResiduePopupContent({ target, onClose, onFocus, onToggleBallStic
         </div>
       </div>
 
-      <div className="px-[9px] pb-2 max-h-[340px] overflow-y-auto no-scrollbar flex flex-col gap-1.5" style={{ minWidth: 240 }}>
+      <div className="px-[9px] pb-2 max-h-[340px] overflow-y-auto flex flex-col gap-1.5" style={{ minWidth: 240 }}>
         {!hasFamily && <div className="hb-note">no family data for this residue</div>}
 
         {isLoading && <div className="hb-note">loading</div>}
@@ -323,7 +325,7 @@ function SubstitutionPathRow({
         <span className="hb-f-n w-5">{variants.length}</span>
       </div>
       {expanded && (
-        <div className="hb-site max-h-44 overflow-y-auto no-scrollbar" style={{ gap: 4 }}>
+        <div className="hb-site max-h-44 overflow-y-auto" style={{ gap: 4 }}>
           {/* Literature entries first: what was reported, where, and the reference */}
           {litEntries.map((v, i) => {
             const detail = [v.species, v.tubulin_type].filter(Boolean).join(' / ');
@@ -420,7 +422,7 @@ function ModificationTypeRow({
                 </div>
 
                 {isOpen && (
-                  <div className="mt-0.5 mb-1 overflow-x-auto no-scrollbar">
+                  <div className="mt-0.5 mb-1 overflow-x-auto">
                     <table className="hb-tt" style={{ tableLayout: 'auto', width: 'max-content', minWidth: '100%' }}>
                       <thead>
                         <tr>
@@ -516,7 +518,7 @@ function TrackHitRow({
         <span className="hb-f-n ml-auto">{'\u00D7'}{recordCount}</span>
       </div>
       {expanded && (
-        <div className="hb-site max-h-32 overflow-y-auto no-scrollbar" style={{ gap: 2 }}>
+        <div className="hb-site max-h-32 overflow-y-auto" style={{ gap: 2 }}>
           {position.matched_records.map((rec, i) => (
             <div key={i} className="text-[10px] leading-[1.35] text-hb-ink-3 break-all">
               {summarize(rec)}
