@@ -17,7 +17,8 @@
 // PTM types shown. &preset=<name> adds a set of global annotation tracks (see
 // TRACK_PRESETS) as a bottom band — use the matching family's chain. &win=START-END
 // crops the "SVG · whole MSA (vector)" export to that master-column window.
-// Size the capture region with &w / &h so all rows fit.
+// Size the capture region with &w / &h so all rows fit. &win also scrolls the canvas to
+// that window; &bare=1 hides the toolbar (for window-sized headless screenshots).
 //
 // Data is REAL: the MSA panel self-aligns from the fetched profile, the residue
 // popup self-fetches annotations by (family, master index), and the catalogue
@@ -186,6 +187,46 @@ const TRACK_PRESETS: Record<string, Array<{ label: string; family: string; filte
       paint: { kind: 'flat', color: '#f97316' },
     },
   ],
+  // Paper Figure 6, finding 1: the pironetin pocket of alpha-tubulin against the
+  // literature records of dinitroaniline resistance. Use an alpha chain as primary.
+  'paper-pironetin': [
+    {
+      label: 'Pironetin site', family: 'tubulin_alpha',
+      filters: { kind: 'binding_contacts', family: 'tubulin_alpha', chemical_ids: ['X3H'] },
+      paint: { kind: 'flat', color: '#f2a900' },
+    },
+    {
+      label: 'Dinitroaniline resistance', family: 'tubulin_alpha',
+      filters: {
+        kind: 'variants', family: 'tubulin_alpha', sources: ['literature'],
+        phenotype_contains: ['dinitroaniline', 'oryzalin', 'trifluralin'],
+      },
+      paint: { kind: 'flat', color: '#d1495b' },
+    },
+  ],
+  // Paper Figure 6, finding 2: the colchicine site of beta-tubulin with resistance
+  // and modification records. Use a beta chain as primary.
+  'paper-colchicine': [
+    {
+      label: 'Colchicine site', family: 'tubulin_beta',
+      filters: { kind: 'binding_contacts', family: 'tubulin_beta', chemical_ids: ['LOC'], structure_ids: ['4O2B'] },
+      paint: { kind: 'flat', color: '#f2a900' },
+    },
+    {
+      label: 'Resistance, colchicine-site agents', family: 'tubulin_beta',
+      filters: {
+        kind: 'variants', family: 'tubulin_beta', sources: ['literature'],
+        phenotype_contains: ['colchicine', 'colcemid', 'colcimid', 'zoxamide', 'ethaboxam', 'withaferin', 'rigosertib',
+          'methoxyestradiol', 'TK216', 'nocodazole', 'benzimidazole', 'carbendazim', 'benomyl', 'thiabendazole', 'albendazole'],
+      },
+      paint: { kind: 'flat', color: '#d1495b' },
+    },
+    {
+      label: 'Modifications', family: 'tubulin_beta',
+      filters: { kind: 'modifications', family: 'tubulin_beta', evidence_source: ['PhosphoSitePlus'] },
+      paint: { kind: 'flat', color: '#2f6fb3' },
+    },
+  ],
 };
 
 function MsaExport({ rcsbId, chainParam, sp }: { rcsbId: string; chainParam?: string; sp: URLSearchParams }) {
@@ -322,7 +363,19 @@ function MsaExport({ rcsbId, chainParam, sp }: { rcsbId: string; chainParam?: st
     return m ? [parseInt(m[1], 10), parseInt(m[2], 10)] : undefined;
   }, [winParam]);
 
-  const actions: ExportAction[] = [
+  // &win also scrolls the canvas to that window, and &bare=1 hides the toolbar, so a
+  // window-sized screenshot (e.g. headless Chrome --screenshot) is the strip itself.
+  const bare = sp.get('bare') === '1';
+  useEffect(() => {
+    if (!winRange || displaySeqs.length === 0) return;
+    const go = () => msaHandleRef.current?.jumpToRange(winRange[0], winRange[1]);
+    go();
+    const t1 = setTimeout(go, 200);
+    const t2 = setTimeout(go, 800);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
+  }, [winRange, displaySeqs]);
+
+  const actions: ExportAction[] = bare ? [] : [
     {
       label: 'PNG · whole MSA (3×)',
       onClick: () => stageRef.current && captureNodePng(stageRef.current, `${rcsbId}_${chainId}_msa.png`, 3),
