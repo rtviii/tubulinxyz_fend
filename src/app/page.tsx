@@ -63,8 +63,8 @@ const DEMOS_BY_CATEGORY = LANDING_DEMOS.reduce((acc, demo) => {
 }, {} as Record<DemoCategory, typeof LANDING_DEMOS>);
 
 const INSTITUTION_LOGOS = [
-  { href: 'https://institut-curie.org', src: '/landing/Logo_Curie.png', alt: 'Institut Curie' },
   { href: 'https://www.psi.ch', src: '/landing/PSI-Logo.png', alt: 'Paul Scherrer Institute' },
+  { href: 'https://institut-curie.org', src: '/landing/Logo_Curie.png', alt: 'Institut Curie' },
   { href: 'https://www.birkbeck.ac.uk', src: '/landing/birkbeck_log.png', alt: 'Birkbeck, University of London' },
   { href: 'https://www.utia.cas.cz', src: '/landing/utia_logo.png', alt: 'UTIA, Czech Academy of Sciences' },
 ];
@@ -81,9 +81,21 @@ const TOOL_LOGOS = [
   { href: 'https://neo4j.com', src: '/landing/logo_neo4j.png', alt: 'Neo4j' },
 ];
 
-// Developer credit. TODO(rtviii): confirm the contact email + Artem's link.
+// Source of the literature-curated mutations and modifications (variants with source
+// "morisette" in the database): Abbaali et al., PLOS ONE 2023, from Naomi Morrissette's lab.
+const TUBULIN_DATABASE_PAPER = 'https://doi.org/10.1371/journal.pone.0295279';
+
 const CONTACT_EMAIL = 'rtkushner@gmail.com';
-const ARTEM_LINK = 'https://github.com/rtviii';
+
+// The people credited in the footer, in order. A name with an address is a mailto link; one
+// without is plain text until its address is filled in here.
+const CONTRIBUTORS: { name: string; email?: string }[] = [
+  { name: 'Artem Kushner', email: CONTACT_EMAIL },
+  { name: 'Maxim Igaev', email: 'm.igaev@bbk.ac.uk' },
+  { name: 'Michel Steinmetz', email: 'michel.steinmetz@psi.ch' },
+  { name: 'Carsten Janke', email: 'Carsten.Janke@curie.fr' },
+  { name: 'Filip Šroubek', email: 'sroubekf@utia.cas.cz' },
+];
 
 export default function Page() {
   const [spinning, setSpinning] = useState(true);
@@ -174,8 +186,9 @@ export default function Page() {
       {/* ---- Top: wordmark, and the ways in ---- */}
       <header className="shrink-0 flex items-center gap-6 px-8 pt-5 pb-2">
         <Link href="/" className="flex items-baseline leading-none select-none">
-          <span className="text-hb-ink-1" style={{ font: '600 25px/1 var(--hb-cond)', letterSpacing: '.005em' }}>tubulin</span>
-          <span className="font-mono text-[14px] text-hb-ink-4 ml-[1px]">.xyz</span>
+          {/* The wordmark: JetBrains Mono, one size, the suffix lighter and paler. */}
+          <span className="text-hb-ink-1" style={{ font: '700 21px/1 var(--font-jetbrains-mono), var(--hb-mono)', letterSpacing: '-.02em' }}>tubulin</span>
+          <span className="text-hb-ink-4" style={{ font: '500 21px/1 var(--font-jetbrains-mono), var(--hb-mono)', letterSpacing: '-.02em' }}>.xyz</span>
         </Link>
         <nav className="ml-auto flex items-center gap-1.5">
           <Link href="/structures" className="hb-btn inline-flex items-center" title="Browse the tubulin structure catalogue">
@@ -209,7 +222,7 @@ export default function Page() {
                 thinking starts (placeholder lines first, then the answer / tables /
                 offers). Scrolls internally, with an always-reachable close that
                 resets the page. */}
-            <div className="h-full rounded-[3px] border border-hb-panel-line overflow-y-auto [scrollbar-width:thin]">
+            <div className="h-full rounded-[3px] border border-hb-panel-line overflow-y-auto">
               {assistant.response && (
                 <div className="hb-sec-head sticky top-0 z-10 px-4 pt-2.5 pb-2 bg-hb-page">
                   <span className="hb-sec-title">Answer</span>
@@ -401,11 +414,18 @@ export default function Page() {
           <div className="text-right leading-relaxed">
             <p className="text-[10px] text-hb-ink-3">
               Developed by{' '}
-              <a href={ARTEM_LINK} target="_blank" rel="noopener noreferrer"
-                 className="hover:text-hb-ink-1 underline-offset-2 hover:underline">
-                Artem Kushner
-              </a>
-              , Maxim Igaev, Michel Steinmetz &amp; Carsten Janke.
+              {CONTRIBUTORS.map((person, i) => (
+                <React.Fragment key={person.name}>
+                  {i > 0 && (i === CONTRIBUTORS.length - 1 ? ' & ' : ', ')}
+                  {person.email ? (
+                    <a href={`mailto:${person.email}`} title={person.email}
+                       className="hover:text-hb-ink-1 underline-offset-2 hover:underline">
+                      {person.name}
+                    </a>
+                  ) : person.name}
+                </React.Fragment>
+              ))}
+              .
               <a href={`mailto:${CONTACT_EMAIL}`}
                  className="inline-flex items-center gap-0.5 ml-1.5 align-middle hover:text-hb-ink-1"
                  title="Get in touch">
@@ -420,6 +440,14 @@ export default function Page() {
                 e-INFRA CZ
               </a>
               {' '}(CERIT-SC), whom we thank for the access.
+            </p>
+            <p className="text-[10px] text-hb-ink-3">
+              Literature-curated mutations and modifications come from{' '}
+              <a href={TUBULIN_DATABASE_PAPER} target="_blank" rel="noopener noreferrer"
+                 className="hover:text-hb-ink-1 underline-offset-2 hover:underline">
+                The Tubulin Database
+              </a>
+              {' '}of the Morrissette lab, UC Irvine (Abbaali et al., 2023).
             </p>
             <p className="text-[10px] text-hb-ink-4">
               Built with structural data from the Protein Data Bank. Content licensed under CC BY 4.0.
