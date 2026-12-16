@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Glyph, Segmented } from "@/components/harbor/controls";
+import { Busy, Glyph, keepGreek, Segmented } from "@/components/harbor/controls";
 import { IconGrid } from "@/components/harbor/icons";
 import { PromptLine } from "@/components/harbor/PromptLine";
 import {
@@ -274,7 +274,7 @@ function StructureCataloguePageInner() {
 
   return (
     <AssistantTargetProvider value={assistantValue}>
-      <div className="h-full grid grid-rows-[minmax(0,1fr)] gap-2 p-2" style={{ gridTemplateColumns: "272px minmax(0, 1fr)" }}>
+      <div className="h-full grid grid-rows-[minmax(0,1fr)] gap-2 p-2" style={{ gridTemplateColumns: "322px minmax(0, 1fr)" }}>
         <StructureFiltersPanel
           filters={filters}
           facets={facets}
@@ -312,7 +312,7 @@ function StructureCataloguePageInner() {
             ) : (
               applied.map((item) => (
                 <span key={item.key} className="hb-tag">
-                  {item.label} <b>{item.value}</b>
+                  {item.label} <b>{keepGreek(item.value)}</b>
                   <button type="button" className="x" onClick={() => removeApplied(item)} aria-label={`Remove ${item.label} ${item.value}`}>
                     {"\u00D7"}
                   </button>
@@ -330,7 +330,7 @@ function StructureCataloguePageInner() {
               </div>
             ) : isLoading ? (
               <div className="hb-empty">
-                <span className="hb-note">loading structures</span>
+                <Busy size="lg" label="loading structures" />
               </div>
             ) : items.length === 0 ? (
               <div className="hb-empty">

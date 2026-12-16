@@ -135,7 +135,7 @@ export function AlignmentDialog({
       <div className="hb-pop relative flex flex-col" style={{ width: 'min(900px, calc(100vw - 32px))', height: 'min(640px, 80vh)' }}>
         {/* Title line: what this is, onto what, how to pick the chain */}
         <div className="hb-view-head">
-          <span className="hb-view-title">Align a chain</span>
+          <span className="hb-view-title">Align structure / sequence</span>
           <span className="hb-view-meta">
             onto {targetChainId}{familyName ? ` · ${familyName}` : ''}
           </span>

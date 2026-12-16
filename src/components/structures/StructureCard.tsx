@@ -7,7 +7,7 @@ import { useState } from "react";
 import { type StructureSummary } from "@/store/tubxz_api";
 import { API_BASE_URL } from "@/config";
 import { buildStructureUrl } from "@/lib/url_state";
-import { Glyph } from "@/components/harbor/controls";
+import { Glyph, keepGreek } from "@/components/harbor/controls";
 import { COMMON_LIGANDS, FamilyPip, formatChemName, formatFamilyLabel, methodLabel } from "./labels";
 
 export type LigandLookup = Record<string, string>; // chemical_id -> chemical_name
@@ -91,7 +91,7 @@ export const StructureCard = ({
         {maps.slice(0, SHOWN_MAPS).map((f) => (
           <span key={f} className="hb-tag" style={{ background: "transparent" }}>
             <FamilyPip family={f} />
-            {formatFamilyLabel(f)}
+            {keepGreek(formatFamilyLabel(f))}
           </span>
         ))}
         {maps.length > SHOWN_MAPS && (

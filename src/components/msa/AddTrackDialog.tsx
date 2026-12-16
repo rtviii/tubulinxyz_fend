@@ -19,7 +19,7 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
-import { Check, Row, SectionHead } from '@/components/harbor/controls';
+import { Busy, Check, Row, SectionHead } from '@/components/harbor/controls';
 import { MultiPicker, TreePicker } from '@/components/harbor/Picker';
 import { useAppDispatch } from '@/store/store';
 import {
@@ -323,7 +323,7 @@ export function AddTrackDialog({ family, onClose }: AddTrackDialogProps) {
                 <Check
                   checked={sourceLiterature}
                   onChange={setSourceLiterature}
-                  title="Literature-curated variants from Morisette's database (carries phenotype text)"
+                  title="Literature-curated variants from Morrissette's Tubulin Database (carries phenotype text)"
                   className="ml-2"
                 >
                   literature
@@ -434,7 +434,7 @@ export function AddTrackDialog({ family, onClose }: AddTrackDialogProps) {
           <div className="flex-1 flex flex-col min-h-0 min-w-0">
             <div className="hb-applied" style={{ flexWrap: 'nowrap' }}>
               {results.kind === 'idle' && <span className="hb-note">waiting</span>}
-              {results.kind === 'loading' && <span className="hb-note">resolving</span>}
+              {results.kind === 'loading' && <Busy label="resolving" />}
               {results.kind === 'ok' && (
                 <span className="hb-label">
                   <span className="hb-val">{results.count.toLocaleString()}</span> master column{results.count === 1 ? '' : 's'} match
@@ -487,7 +487,7 @@ export function AddTrackDialog({ family, onClose }: AddTrackDialogProps) {
                           {isPositionOnly ? (
                             <span
                               className="inline-flex items-center gap-1"
-                              title="Position-only annotation: residue identity at this column is recorded without a substitution. Common for correlation notes in Morisette data."
+                              title="Position-only annotation: residue identity at this column is recorded without a substitution. Common for correlation notes in Morrissette's data."
                             >
                               {wt}
                               <span className="hb-tag">pos</span>
@@ -498,7 +498,7 @@ export function AddTrackDialog({ family, onClose }: AddTrackDialogProps) {
                         </td>
                         <td className="n">{p.match_count}</td>
                         <td>
-                          <span className="hb-tag" title={isLit ? 'Literature-curated (Morisette)' : 'Structural (MSA-derived)'}>
+                          <span className="hb-tag" title={isLit ? 'Literature-curated (Morrissette)' : 'Structural (MSA-derived)'}>
                             {isLit ? 'lit' : 'struct'}
                           </span>
                         </td>

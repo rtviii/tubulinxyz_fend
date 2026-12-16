@@ -150,6 +150,73 @@ export function FacetRow({
 }
 
 /** A glyph from public/glyphs, drawn as a mask over the ink. */
+const GREEK_RUN = /([\u03b1-\u03c9]+)/;
+
+/** Text for the uppercase voices (labels, tags, buttons, column heads) that may hold a Greek
+ *  family letter: CSS uppercasing turns α, β, γ into Α, Β, Γ, which read as Latin A, B and a
+ *  Cyrillic letter. This keeps the Greek run as written. */
+/** The mark for "working, wait": a strip of cells with a pulse running along it, and what is
+ *  being waited for beside it. Use it wherever the page would otherwise say "loading" or
+ *  "thinking" in still text. `lg` is the three-row lattice for an empty stage or panel; with
+ *  `timer` it also counts the seconds once the wait is long enough to wonder about. */
+export function Busy({
+  label,
+  size = 'sm',
+  timer = false,
+  className = '',
+}: {
+  label?: React.ReactNode;
+  size?: 'sm' | 'lg';
+  timer?: boolean;
+  className?: string;
+}) {
+  const lg = size === 'lg';
+  const rows = lg ? 3 : 1;
+  const cols = lg ? 11 : 5;
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!timer) return;
+    const started = Date.now();
+    const id = setInterval(() => setSeconds(Math.round((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(id);
+  }, [timer]);
+
+  const cells: React.ReactNode[] = [];
+  for (let c = 0; c < cols; c++) {
+    for (let r = 0; r < rows; r++) {
+      // Each row lags the one above, so the pulse crosses the lattice on a slant.
+      cells.push(<i key={`${c}.${r}`} style={{ animationDelay: `${(c + r) * 95 - 1250}ms` }} />);
+    }
+  }
+  return (
+    <span className={`${lg ? 'hb-busy-wrap hb-busy-wrap-lg' : 'hb-busy-wrap'} ${className}`} role="status">
+      <span className={lg ? 'hb-busy hb-busy-lg' : 'hb-busy'} aria-hidden>{cells}</span>
+      {(label || (timer && seconds >= 4)) && (
+        <span>
+          {label}
+          {timer && seconds >= 4 && <span className="hb-busy-time"> · {seconds} s</span>}
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function keepGreek(text: string): React.ReactNode {
+  if (!GREEK_RUN.test(text)) return text;
+  return text.split(GREEK_RUN).map((part, i) =>
+    i % 2 ? <span key={i} style={{ textTransform: 'none' }}>{part}</span> : part);
+}
+
+// Whole class names, on purpose: these rules live in Tailwind's components layer, and
+// Tailwind drops any class it cannot find spelled out in the source. Built as
+// `hb-gr-${name}` they were all dropped, the mask was unset and the glyph was a solid box.
+const GLYPH_CLASS = {
+  tubulin: 'hb-gr-tubulin',
+  dimer: 'hb-gr-dimer',
+  mt: 'hb-gr-mt',
+  lattice: 'hb-gr-lattice',
+} as const;
+
 export function Glyph({
   name,
   size = 22,
@@ -165,7 +232,7 @@ export function Glyph({
 }) {
   return (
     <span
-      className={`hb-gr hb-gr-${name} ${className}`}
+      className={`hb-gr ${GLYPH_CLASS[name]} ${className}`}
       title={title}
       style={{ width: size, height: size, ...(ink ? ({ ['--gr-ink' as string]: ink } as React.CSSProperties) : null) }}
     />

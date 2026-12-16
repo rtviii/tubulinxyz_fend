@@ -22,6 +22,7 @@ import {
   TUBULIN_GHOST_COLORS,
 } from '@/components/molstar/colors/palette';
 import { formatFamilyShort } from '@/lib/formatters';
+import { Busy } from '@/components/harbor/controls';
 
 // How tightly the structure is framed: smaller = more zoomed-in / bigger on
 // screen. Applied on load and re-applied whenever the viewer's pane resizes.
@@ -279,7 +280,7 @@ export default function LandingViewer({
 
       {loading && (
         <div className="absolute inset-0 flex items-center justify-center bg-hb-page">
-          <span className="hb-note">loading {pdbId}</span>
+          <Busy size="lg" timer label={<>loading {pdbId}</>} />
         </div>
       )}
       {error && (

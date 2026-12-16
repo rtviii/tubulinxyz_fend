@@ -7,7 +7,7 @@ import { LIGAND_IGNORE_IDS } from '@/components/molstar/colors/palette';
 import { makeChainKey } from '@/lib/chain_key';
 import type { PolypeptideEntitySummary } from '@/store/tubxz_api';
 import { useGetStructureFacetsQuery, useGetTaxonomyTreeQuery } from '@/store/tubxz_api';
-import { Row, SectionHead, Segmented } from '@/components/harbor/controls';
+import { keepGreek, Row, SectionHead, Segmented } from '@/components/harbor/controls';
 import { MultiPicker, TreePicker, type PickOption } from '@/components/harbor/Picker';
 
 // ── Constants ──
@@ -232,7 +232,7 @@ export function PolymerBrowser({ defaultFamily, alignedChainKeys, onSelectChain 
                 title={lockedFamily ? 'The family is set by the chain being aligned to' : `${item.count} structures`}
               >
                 <span className="hb-pip" style={{ background: getHexForFamily(item.value) }} />
-                {FAMILY_SYMBOL[item.value] ?? item.value}
+                {keepGreek(FAMILY_SYMBOL[item.value] ?? item.value)}
                 <span className="n">{item.count}</span>
               </button>
             ))}

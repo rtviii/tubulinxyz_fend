@@ -5,7 +5,7 @@
 // TreeSelect stood.
 
 import { useMemo, useRef, useState } from 'react';
-import { Popover } from './controls';
+import { Busy, keepGreek, Popover } from './controls';
 
 const MAX_SHOWN = 200;
 
@@ -76,7 +76,7 @@ export function MultiPicker({
           return (
             <span key={v} className="hb-tag" title={o?.label ?? v}>
               {o?.lead}
-              {o?.tag ?? o?.label ?? v}
+              {keepGreek(o?.tag ?? o?.label ?? v)}
               <button type="button" className="x" onClick={(e) => { e.stopPropagation(); toggle(v); }} aria-label={`Remove ${o?.label ?? v}`}>
                 {'×'}
               </button>
@@ -279,7 +279,9 @@ export function TreePicker({
                 </div>
               );
             })}
-            {rows.length === 0 && <div className="hb-note px-[9px] py-1">{tree?.length ? 'nothing matches' : 'loading the tree'}</div>}
+            {rows.length === 0 && (tree?.length
+              ? <div className="hb-note px-[9px] py-1">nothing matches</div>
+              : <div className="px-[9px] py-1"><Busy label="loading the tree" /></div>)}
           </div>
         </Popover>
       )}

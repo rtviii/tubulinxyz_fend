@@ -4,7 +4,7 @@
 // hb-* classes; the filter keys (UiFilters) are what the URL, the query and the assistant share.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FacetRow, Popover, Row, SectionHead, Segmented } from "@/components/harbor/controls";
+import { FacetRow, keepGreek, Popover, Row, SectionHead, Segmented } from "@/components/harbor/controls";
 import { MultiPicker, TreePicker, type PickOption, type TreeNode } from "@/components/harbor/Picker";
 import { IconFilter } from "@/components/harbor/icons";
 import {
@@ -330,7 +330,7 @@ export function StructureFiltersPanel({
                                         key={f.value}
                                         on={filters.family.includes(f.value)}
                                         onClick={() => handleFamilyToggle(f.value)}
-                                        name={<><FamilyPip family={f.value} />{formatFamilyLabel(f.value)}</>}
+                                        name={<><FamilyPip family={f.value} />{keepGreek(formatFamilyLabel(f.value))}</>}
                                         count={f.count}
                                         max={maxOf(familyItems)}
                                     />
@@ -358,7 +358,7 @@ export function StructureFiltersPanel({
                                     data-on={filters.family.includes(f.value) ? "" : undefined}
                                     onClick={() => updateFilter("family", toggleInArray(filters.family, f.value))}
                                 >
-                                    {formatFamilyLabel(f.value)} <span className="n">{f.count}</span>
+                                    {keepGreek(formatFamilyLabel(f.value))} <span className="n">{f.count}</span>
                                 </button>
                             ))}
                         </div>

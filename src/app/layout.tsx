@@ -5,7 +5,7 @@ import { Provider } from 'react-redux';
 import { makeStore, AppStore } from '@/store/store';
 import './globals.css';
 import { MolstarInstanceManagerProvider } from '@/components/molstar/services/MolstarInstanceManager';
-import { IBM_Plex_Sans, IBM_Plex_Mono, IBM_Plex_Sans_Condensed } from 'next/font/google';
+import { IBM_Plex_Sans, IBM_Plex_Mono, IBM_Plex_Sans_Condensed, JetBrains_Mono } from 'next/font/google';
 import { Rail } from '@/components/harbor/Rail';
 import { THEME_BOOT } from '@/components/harbor/theme';
 
@@ -31,6 +31,14 @@ const ibmPlexCond = IBM_Plex_Sans_Condensed({
   display: 'swap',
 });
 
+// The wordmark only (app/page.tsx).
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ['latin'],
+  weight: ['500', '700'],
+  variable: '--font-jetbrains-mono',
+  display: 'swap',
+});
+
 export default function RootLayout({
   children,
 }: {
@@ -43,7 +51,7 @@ export default function RootLayout({
   }
 
   return (
-    <html lang="en" className={`${ibmPlexSans.variable} ${ibmPlexMono.variable} ${ibmPlexCond.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${ibmPlexSans.variable} ${ibmPlexMono.variable} ${ibmPlexCond.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
       <head>
         {/* The theme, set before first paint. */}
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Row, SectionHead } from '@/components/harbor/controls';
+import { Busy, Row, SectionHead } from '@/components/harbor/controls';
 import { useChainAlignment } from '@/hooks/useChainAlignment';
 import { useGetStructureProfileQuery } from '@/store/tubxz_api';
 import { useAppStore } from '@/store/store';
@@ -148,7 +148,7 @@ export function AlignStructureForm({
         />
         <span className="hb-unit">auth_asym_id, case as in the entry</span>
       </Row>
-      {loading && <div className="hb-note">superposing and aligning</div>}
+      {loading && <div><Busy label="superposing and aligning" /></div>}
       {error && <div className="hb-note" style={{ color: 'var(--hb-bad-ink)' }}>{error}</div>}
       <div className="flex gap-1.5 mt-1">
         <button
