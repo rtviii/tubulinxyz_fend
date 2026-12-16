@@ -11,34 +11,40 @@
 // interface) opens under it, indented on a hairline, instead of floating over the viewport.
 
 import { useCallback, useMemo, useState } from 'react';
-import { ArrowUpRight, Tag as TagIcon, X } from 'lucide-react';
+import { ArrowUpRight, Layers as LayersIcon, Tag as TagIcon, X } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '@/store/store';
 import {
   clearChain,
   selectAllLigandsDetailed,
   selectChainData,
+  selectChainEntry,
   selectLigandsForChain,
+  setVariantsVisible,
   toggleAllLigandsByChemId,
   toggleLigandSite,
   type DetailedLigandInfo,
+  type Variant,
 } from '@/store/slices/annotationsSlice';
 import {
   selectLigandColorOverride,
   setLigandColorOverride,
   clearLigandColorOverride,
 } from '@/store/slices/colorOverridesSlice';
+import { clearConsensusSites, selectConsensusContactFor, selectConsensusSitesFor, setConsensusSites, type ConsensusContact } from '@/store/slices/consensusSitesSlice';
+import { tubxz_api } from '@/store/tubxz_api';
 import { ColorSwatchPicker } from '@/components/ui/ColorSwatchPicker';
 import { getGhostHexForFamily, getHexForFamily, LIGAND_IGNORE_IDS } from '@/components/molstar/colors/palette';
-import { isAlignableFamily, type StructureProfile } from '@/lib/profile_utils';
-import { makeChainKey } from '@/lib/chain_key';
+import { getFamilyForChain, isAlignableFamily, type StructureProfile } from '@/lib/profile_utils';
+import { authAsymIdFromChainKey, makeChainKey } from '@/lib/chain_key';
 import type { MolstarInstance } from '@/components/molstar/services/MolstarInstance';
 import type { AlignedStructure, PolymerComponent } from '@/components/molstar/core/types';
 import type { MSAHandle } from '@/components/msa/types';
-import { SectionHead } from '@/components/harbor/controls';
+import { Busy, SectionHead } from '@/components/harbor/controls';
 import { IconEntry, IconEye, IconEyeOff, IconSequence, IconTarget } from '@/components/harbor/icons';
 import { PdbQuickPicker } from './PdbQuickPicker';
 import { BindingSiteCard, type ActiveBindingSite } from './BindingSiteCard';
 import { ChainInterfaceCard, type ActiveChainInterface } from './ChainInterfaceCard';
+import { ConsensusSiteCard } from './ConsensusSiteCard';
 import { familyDisplayName, groupChainsByEntity, type EntityGroup } from './PolymerFamilyToolbox';
 
 interface StructurePanelProps {
@@ -172,7 +178,7 @@ export function StructurePanel({
               )}
             </>
           ) : (
-            <span className="hb-note">loading the entry</span>
+            <Busy label="loading the entry" />
           )}
         </div>
 
@@ -209,6 +215,7 @@ export function StructurePanel({
               <LigandRow
                 key={lig.chemId}
                 lig={lig}
+                profile={profile}
                 activeChainId={isMonomerView ? activeChainId : null}
                 instance={instance}
                 msaRef={msaRef}
@@ -346,6 +353,7 @@ function ChainRow({
 
 function LigandRow({
   lig,
+  profile,
   activeChainId,
   instance,
   msaRef,
@@ -354,6 +362,7 @@ function LigandRow({
   onDeactivateBindingSite,
 }: {
   lig: DetailedLigandInfo;
+  profile: StructureProfile | null;
   activeChainId: string | null;
   instance: MolstarInstance | null;
   msaRef: React.RefObject<MSAHandle>;
@@ -415,6 +424,58 @@ function LigandRow({
     }
   }, [instance, focusSite, busy, isActive, lig, dispatch, msaRef, onActivateBindingSite, onDeactivateBindingSite]);
 
+  // The consensus site: this compound's binding site over every entry that contains it, per
+  // tubulin family it contacts here. Fetched on demand; the paint is useConsensusSitePaint's.
+  const consensusSites = useAppSelector(state => selectConsensusSitesFor(state, lig.chemId));
+  const consensusContact = useAppSelector(state => selectConsensusContactFor(state, lig.chemId));
+  const [consensusBusy, setConsensusBusy] = useState(false);
+  const [fetchConsensusSite] = tubxz_api.endpoints.getCanonicalBindingSite.useLazyQuery();
+  const contactedFamilies = useMemo(() => {
+    const families = new Set<string>();
+    for (const s of lig.sites) {
+      const family = getFamilyForChain(profile, authAsymIdFromChainKey(s.chainKey));
+      if (family?.startsWith('tubulin_')) families.add(family);
+    }
+    return [...families].sort();
+  }, [lig.sites, profile]);
+
+  // `contact`: every position within 5 A of the compound, or only those that make a typed
+  // contact with it. The card's switch calls this again with the other mode.
+  const loadConsensusSite = useCallback(async (contact: ConsensusContact) => {
+    if (consensusBusy) return;
+    setConsensusBusy(true);
+    try {
+      const fetched = await Promise.all(
+        contactedFamilies.map(family =>
+          fetchConsensusSite({ chemicalId: lig.chemId, family, contact }, true).unwrap().catch(() => null),
+        ),
+      );
+      dispatch(setConsensusSites({
+        chemId: lig.chemId,
+        contact,
+        sites: fetched.flatMap(site => site ? [{
+          family: site.family,
+          contact,
+          structureCount: site.structure_count,
+          typedCount: site.typed_structure_count ?? 0,
+          residues: site.residues.map(r => ({
+            masterIndex: r.master_index,
+            count: r.count,
+            frequency: r.frequency,
+            interactions: r.interactions ?? {},
+          })),
+        }] : []),
+      }));
+    } finally {
+      setConsensusBusy(false);
+    }
+  }, [consensusBusy, contactedFamilies, fetchConsensusSite, dispatch, lig.chemId]);
+
+  const toggleConsensusSite = useCallback(() => {
+    if (consensusSites) dispatch(clearConsensusSites(lig.chemId));
+    else void loadConsensusSite('shell');
+  }, [consensusSites, loadConsensusSite, dispatch, lig.chemId]);
+
   return (
     <>
       <div
@@ -438,7 +499,7 @@ function LigandRow({
         </span>
         <span className="id">{lig.chemId}</span>
         <span className="nm">{(lig.ligandName || '').toLowerCase()}</span>
-        <span className="n yield">{busy ? '…' : `${lig.count} site${lig.count === 1 ? '' : 's'}`}</span>
+        <span className="n yield">{busy || consensusBusy ? '…' : `${lig.count} site${lig.count === 1 ? '' : 's'}`}</span>
         <span className="acts" data-keep={!moleculeVisible ? '' : undefined} onClick={e => e.stopPropagation()}>
           <button
             type="button"
@@ -449,6 +510,19 @@ function LigandRow({
           >
             <TagIcon size={11} strokeWidth={1.5} />
           </button>
+          {contactedFamilies.length > 0 && (
+            <button
+              type="button"
+              className="hb-icon-btn"
+              style={consensusSites ? { color: 'var(--hb-head-accent)' } : undefined}
+              onClick={toggleConsensusSite}
+              title={consensusSites
+                ? 'Hide its consensus site'
+                : `Show its consensus site: where ${lig.chemId} binds over every entry that contains it`}
+            >
+              <LayersIcon size={11} strokeWidth={1.5} />
+            </button>
+          )}
           <button
             type="button"
             className="hb-icon-btn"
@@ -460,6 +534,17 @@ function LigandRow({
         </span>
       </div>
       {isActive && activeBindingSite && <BindingSiteCard site={activeBindingSite} instance={instance} onClose={onDeactivateBindingSite} />}
+      {consensusSites && (
+        <ConsensusSiteCard
+          chemId={lig.chemId}
+          sites={consensusSites}
+          contact={consensusContact}
+          busy={consensusBusy}
+          onContact={loadConsensusSite}
+          msaRef={msaRef}
+          onClose={() => dispatch(clearConsensusSites(lig.chemId))}
+        />
+      )}
     </>
   );
 }
@@ -479,66 +564,187 @@ function VariantsSection({
   instance: MolstarInstance | null;
   msaRef: React.RefObject<MSAHandle>;
 }) {
+  const dispatch = useAppDispatch();
   const chainKey = makeChainKey(pdbId, chainId);
   const data = useAppSelector(state => selectChainData(state, chainKey));
+  const painted = useAppSelector(state => selectChainEntry(state, chainKey)?.visibility.showVariants ?? false);
   const [all, setAll] = useState(false);
+  // The variant the readout describes: the tag under the pointer, else the last one clicked.
+  const [hovered, setHovered] = useState<Variant | null>(null);
+  const [picked, setPicked] = useState<Variant | null>(null);
 
-  const { structural, literature } = useMemo(() => {
+  const { structural, literature, litByPosition } = useMemo(() => {
     const variants = data?.variants ?? [];
+    const lit = variants.filter(v => v.source === 'morisette');
+    const byPos = new Map<number, Variant[]>();
+    for (const v of lit) {
+      if (!byPos.has(v.masterIndex)) byPos.set(v.masterIndex, []);
+      byPos.get(v.masterIndex)!.push(v);
+    }
     return {
       structural: variants.filter(v => v.source !== 'morisette').sort((a, b) => a.masterIndex - b.masterIndex),
-      literature: variants.filter(v => v.source === 'morisette').length,
+      literature: lit.length,
+      litByPosition: byPos,
     };
   }, [data]);
   const shown = all ? structural : structural.slice(0, VARIANTS_SHOWN);
 
   // A variant tag points both views at its residue: the sequence window moves to its column and
-  // pins it, the camera goes to it.
-  const pointAt = (masterIndex: number, authSeqId: number | null) => {
-    msaRef.current?.jumpToRange(Math.max(1, masterIndex - 30), masterIndex + 30);
-    if (authSeqId == null) return;
-    msaRef.current?.selectResidueByChainKey(chainKey, masterIndex, authSeqId);
-    instance?.focusResidue(chainId, authSeqId);
+  // pins it, the camera goes to it. A deletion has no residue in this chain, so only its column
+  // is marked.
+  const pointAt = (v: Variant) => {
+    setPicked(v);
+    msaRef.current?.jumpToRange(Math.max(1, v.masterIndex - 30), v.masterIndex + 30);
+    if (v.authSeqId == null) {
+      msaRef.current?.setHighlight(v.masterIndex, v.masterIndex);
+      return;
+    }
+    msaRef.current?.selectResidueByChainKey(chainKey, v.masterIndex, v.authSeqId);
+    instance?.focusResidue(chainId, v.authSeqId);
   };
+
+  const described = hovered ?? picked;
 
   return (
     <div className="hb-sec">
       <SectionHead title="Variants" meta={`chain ${chainId}`} />
-      {data ? (
+      {data && !data.ligandsOnly ? (
         <>
-          <div className="hb-row" style={{ alignItems: 'baseline' }}>
+          <div className="hb-row" style={{ alignItems: 'baseline' }} title="Residues of this chain that differ from the consensus of its family alignment: substitutions, insertions and deletions">
             <span className="hb-label">Structural</span>
             <span className="hb-val">{structural.length}</span>
-            <span className="hb-unit">vs. the family consensus</span>
+            <span className="hb-unit flex-1">vs. the family consensus</span>
+            {structural.length > 0 && (
+              <button
+                type="button"
+                className="hb-icon-btn self-center"
+                style={painted ? { color: 'var(--hb-head-accent)' } : undefined}
+                onClick={() => dispatch(setVariantsVisible({ chainKey, visible: !painted }))}
+                title={painted ? 'Stop colouring the variant positions' : 'Colour the variant positions on the model and in the sequence'}
+              >
+                <TagIcon size={11} strokeWidth={1.5} />
+              </button>
+            )}
           </div>
           {structural.length > 0 && (
-            <div className="hb-wrap">
-              {shown.map((v, i) => (
-                <button
-                  key={`${v.masterIndex}-${v.type}-${i}`}
-                  type="button"
-                  className="hb-tag hb-tag-pick"
-                  onClick={() => pointAt(v.masterIndex, v.authSeqId)}
-                  title={`${v.type} at master ${v.masterIndex}${v.authSeqId != null ? `, residue ${v.authSeqId}` : ''}`}
-                >
-                  {v.fromResidue || '–'}{v.authSeqId ?? v.masterIndex}{v.toResidue || 'Δ'}
-                </button>
-              ))}
-              {structural.length > VARIANTS_SHOWN && (
-                <button type="button" className="hb-tag hb-tag-pick" style={{ borderStyle: 'dashed' }} onClick={() => setAll(v => !v)}>
-                  {all ? 'fewer' : `+ ${structural.length - VARIANTS_SHOWN}`}
-                </button>
-              )}
-            </div>
+            <>
+              <div className="hb-wrap" onMouseLeave={() => setHovered(null)}>
+                {shown.map((v, i) => {
+                  const known = litByPosition.get(v.masterIndex)?.length ?? 0;
+                  return (
+                    <button
+                      key={`${v.masterIndex}-${v.type}-${i}`}
+                      type="button"
+                      className="hb-tag hb-tag-pick"
+                      data-on={picked === v ? '' : undefined}
+                      onMouseEnter={() => setHovered(v)}
+                      onClick={() => pointAt(v)}
+                      title={variantTitle(v, known)}
+                    >
+                      {known > 0 && <span className="hb-pip" style={{ background: 'var(--hb-head-accent)', width: 4, height: 4 }} />}
+                      {variantName(v)}
+                    </button>
+                  );
+                })}
+                {structural.length > VARIANTS_SHOWN && (
+                  <button
+                    type="button"
+                    className="hb-tag hb-tag-pick"
+                    style={{ borderStyle: 'dashed' }}
+                    onClick={() => setAll(v => !v)}
+                    title={all ? `Show only the first ${VARIANTS_SHOWN}` : `Show all ${structural.length} variants`}
+                  >
+                    {all ? 'fewer' : `+ ${structural.length - VARIANTS_SHOWN}`}
+                  </button>
+                )}
+              </div>
+              <VariantReadout variant={described} literature={described ? litByPosition.get(described.masterIndex) ?? [] : []} />
+            </>
           )}
-          <div className="hb-row" style={{ alignItems: 'baseline' }}>
+          <div
+            className="hb-row"
+            style={{ alignItems: 'baseline' }}
+            title="Substitutions reported in the literature for this tubulin family (the curated tubulin mutation database). A dot on a tag above marks a position that has such reports; right-click a residue in the sequence view for the full list at that position"
+          >
             <span className="hb-label">Literature</span>
             <span className="hb-val">{literature.toLocaleString()}</span>
             <span className="hb-unit">reported for this family</span>
           </div>
         </>
       ) : (
-        <span className="hb-note">loading annotations</span>
+        <Busy label="loading annotations" />
+      )}
+    </div>
+  );
+}
+
+const VARIANT_KIND: Record<string, string> = { substitution: 'substitution', insertion: 'insertion', deletion: 'deletion' };
+
+/** R278K, or –278A for an insertion, R278Δ for a deletion; numbered as the chain is. */
+function variantName(v: Variant): string {
+  return `${v.fromResidue || '–'}${v.authSeqId ?? v.masterIndex}${v.toResidue || 'Δ'}`;
+}
+
+function variantTitle(v: Variant, known: number): string {
+  return [
+    `${VARIANT_KIND[v.type] ?? v.type}: consensus ${v.fromResidue || 'gap'}, this chain ${v.toResidue || 'gap'}`,
+    v.authSeqId != null ? `residue ${v.authSeqId}, alignment column ${v.masterIndex}` : `alignment column ${v.masterIndex} (no residue in this chain)`,
+    known > 0 ? `${known} literature report${known === 1 ? '' : 's'} at this position` : 'no literature reports at this position',
+    'click: go to it',
+  ].join('\n');
+}
+
+/** What is known about one variant, in a fixed place under the tags (it does not follow the
+ *  pointer): what changed and where, then what the literature reports at the same position. */
+function VariantReadout({ variant: v, literature }: { variant: Variant | null; literature: Variant[] }) {
+  if (!v) {
+    return (
+      <div className="hb-site" style={{ minHeight: 34 }}>
+        <span className="hb-unit" style={{ whiteSpace: 'normal' }}>
+          Point at a variant for what is known about it; click to go to it. A dot marks a position with literature reports.
+        </span>
+      </div>
+    );
+  }
+  const same = literature.filter(l => l.toResidue === v.toResidue);
+  const reports = [...same, ...literature.filter(l => l.toResidue !== v.toResidue)].slice(0, 3);
+  return (
+    <div className="hb-site" style={{ minHeight: 34, gap: 3 }}>
+      <div className="flex items-baseline gap-2 flex-wrap">
+        <span className="hb-val" style={{ color: 'var(--hb-ink-1)', fontWeight: 600 }}>{variantName(v)}</span>
+        <span className="hb-unit">
+          {VARIANT_KIND[v.type] ?? v.type}, consensus {v.fromResidue || 'gap'} to {v.toResidue || 'gap'} · column {v.masterIndex}
+        </span>
+        {v.uniprotId && (
+          <a className="hb-link" href={`https://www.uniprot.org/uniprotkb/${v.uniprotId}`} target="_blank" rel="noreferrer" title="The UniProt entry of this chain">
+            {v.uniprotId}
+          </a>
+        )}
+      </div>
+      {v.phenotype && <span className="hb-unit" style={{ whiteSpace: 'normal' }}>{v.phenotype}</span>}
+      {literature.length === 0 ? (
+        <span className="hb-unit">No literature reports at this position.</span>
+      ) : (
+        <>
+          <span className="hb-unit" style={{ whiteSpace: 'normal' }}>
+            Literature at this position: {literature.length} report{literature.length === 1 ? '' : 's'}
+            {same.length > 0 ? `, ${same.length} of this same change` : ', none of this same change'}
+          </span>
+          {reports.map((l, i) => (
+            <div key={i} className="flex items-baseline gap-1.5 min-w-0">
+              <span className="hb-val flex-shrink-0">{l.fromResidue}{l.utnPosition ?? l.masterIndex}{l.toResidue}</span>
+              <span className="hb-unit min-w-0" style={{ whiteSpace: 'normal' }}>
+                {[l.phenotype, l.species, l.keywords].filter(Boolean).join(' · ') || 'no phenotype recorded'}
+              </span>
+              {l.referenceLink && (
+                <a className="hb-link flex-shrink-0" href={l.referenceLink} target="_blank" rel="noreferrer" title={l.referenceLink}>ref</a>
+              )}
+            </div>
+          ))}
+          {literature.length > reports.length && (
+            <span className="hb-unit">+ {literature.length - reports.length} more: right-click the residue in the sequence view</span>
+          )}
+        </>
       )}
     </div>
   );
@@ -602,7 +808,7 @@ function AlignedSection({
         </div>
       )}
       <div className="hb-row">
-        <button type="button" className="hb-btn hb-btn-sm" onClick={onOpenAlignDialog}>Align a structure</button>
+        <button type="button" className="hb-btn hb-btn-sm" onClick={onOpenAlignDialog}>Align structure / sequence</button>
         <span className="hb-unit">superpose another chain on {activeChainId}</span>
       </div>
     </div>

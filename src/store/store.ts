@@ -10,6 +10,7 @@ import annotationsReducer from './slices/annotationsSlice';
 import annotationTracksReducer from './slices/annotationTracksSlice';
 import chainFocusReducer from './slices/chainFocusSlice';
 import colorOverridesReducer from './slices/colorOverridesSlice';
+import consensusSitesReducer from './slices/consensusSitesSlice';
 import assistantHandoffReducer from './slices/assistantHandoffSlice';
 import arrivalActionsReducer from './slices/arrivalActionsSlice';
 
@@ -22,6 +23,7 @@ export const makeStore = () => {
       sequenceRegistry: sequenceRegistryReducer,
       chainFocus: chainFocusReducer,
       colorOverrides: colorOverridesReducer,
+      consensusSites: consensusSitesReducer,
       structures_page: structuresReducer,
       assistantHandoff: assistantHandoffReducer,
       arrivalActions: arrivalActionsReducer,
@@ -29,7 +31,10 @@ export const makeStore = () => {
     },
     middleware: getDefaultMiddleware =>
       getDefaultMiddleware({
-        serializableCheck: false
+        serializableCheck: false,
+        // Dev only. It walks the whole state on every dispatch, and a chain's annotations are
+        // over a megabyte; with a few chains loaded every hover dispatch paid for that walk.
+        immutableCheck: false,
       }).concat(tubxz_api.middleware)
   });
 };
