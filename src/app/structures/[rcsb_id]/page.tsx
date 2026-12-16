@@ -22,6 +22,7 @@ import { resolveLigandColor } from '@/lib/colors/annotationPaletteResolve';
 import { useGetMasterProfileQuery, tubxz_api } from '@/store/tubxz_api';
 import { useChainAlignment } from '@/hooks/useChainAlignment';
 import { useViewerSync } from '@/hooks/useViewerSync';
+import { useConsensusSitePaint } from '@/hooks/useConsensusSitePaint';
 import { useResolveTracks } from '@/hooks/useResolveTracks';
 import { useMultiChainAnnotations, ChainAnnotationFetcher } from '@/hooks/useMultiChainAnnotations';
 import { createClassificationFromProfile } from '@/services/profile_service';
@@ -32,12 +33,14 @@ import type { ActiveBindingSite } from '@/components/structure/BindingSiteCard';
 import type { ActiveChainInterface } from '@/components/structure/ChainInterfaceCard';
 import { ResizablePanelGroup, ResizablePanel } from '@/components/ui/resizable';
 import { PanelResizeHandle, type ImperativePanelHandle } from 'react-resizable-panels';
-import { Segmented } from '@/components/harbor/controls';
+import { Busy, Segmented } from '@/components/harbor/controls';
 import { IconCube } from '@/components/harbor/icons';
 import { PromptLine } from '@/components/harbor/PromptLine';
 import { useTheme } from '@/components/harbor/theme';
 import { getHexForFamily } from '@/components/molstar/colors/palette';
-import { selectExpertHintActive } from '@/store/slices/chainFocusSlice';
+import { selectExpertHintActive, setHoveredChain } from '@/store/slices/chainFocusSlice';
+import { TileBus } from '@/components/molstar/tiles/TileBus';
+import { TileCell, TileCaption } from '@/components/molstar/tiles/TileCell';
 import { getIsotypeForChain } from '@/lib/profile_utils';
 import { SequenceAlignmentPanel, type MSAContextMenuEvent } from '@/components/msa/SequenceAlignmentPanel';
 import { ResiduePopupLayer } from '@/components/residue_popup/ResiduePopup';
@@ -45,6 +48,7 @@ import type { ResiduePopupTarget } from '@/components/residue_popup/types';
 import { API_BASE_URL } from '@/config';
 import type { MSAHandle } from '@/components/msa/types';
 import { makeChainKey } from '@/lib/chain_key';
+import { StageNumbersContext, type StageView } from '@/lib/stageViews';
 // ResidueInfoOverlay available but not currently used
 import { useChainFocusSync } from '@/hooks/useChainFocusSync';
 import { clearFocus } from '@/store/slices/chainFocusSlice';
@@ -57,13 +61,16 @@ import { describeAppliedActions } from '@/components/assistant/actionHumanizer';
 import type { AssistantResult, AssistantSuggestedAction, AssistantViewerActionCall, ViewerAction } from '@/components/assistant/types';
 import type { ActionCard, EntityRef, QuerySpec } from '@/components/assistant/globalTypes';
 import { ViewerAssistantPanel } from '@/components/assistant/ViewerAssistantPanel';
-import { assistantProfileField, type AssistantRunMeta } from '@/lib/assistantModel';
+import type { AssistantRunMeta } from '@/components/assistant/types';
 import { AssistantHandoffPanel } from '@/components/assistant/AssistantHandoffPanel';
 import {
   searchParamsToStructureView,
   type AlignedChainRef,
   type StructureViewParams,
 } from '@/lib/url_state';
+
+// The most aligned chains the tiled 3D view draws beside the active one.
+const MAX_TILES = 8;
 
 // ============================================================
 // Loading overlay
@@ -72,7 +79,7 @@ import {
 function LoadingOverlay({ text }: { text: string }) {
   return (
     <div className="absolute inset-0 z-10 flex items-center justify-center bg-hb-page">
-      <span className="hb-note">{text}</span>
+      <Busy size="lg" timer label={text} />
     </div>
   );
 }
@@ -275,14 +282,18 @@ function StructureProfilePageInner() {
 
   const chainRowMapRef = useRef<Record<string, { chainKey: string; displayRow: number }>>({});
 
-  const handleMolstarResidueSelect = useCallback((ck: string, masterIdx: number, authSeqId: number) => {
-    msaRef.current?.selectResidueByChainKey(ck, masterIdx, authSeqId);
+  const handleMolstarResidueSelect = useCallback((ck: string, masterIdx: number, authSeqId: number, additive: boolean) => {
+    msaRef.current?.selectResidueByChainKey(ck, masterIdx, authSeqId, additive);
   }, [msaRef]);
 
   // Auto-resolve any annotation tracks that haven't been fetched yet.
   useResolveTracks();
 
+  // Consensus binding sites switched on from the ligand rows, as paint under the annotations.
+  const consensusOverlay = useConsensusSitePaint({ loadedStructure, profile, isMonomerView, activeChainId, alignedStructures });
+
   const { handleMSAHover, handleMSAHoverEnd, handleDisplayRangeChange, clearWindowMask, lastHoveredMolstarResidueRef } = useViewerSync({
+    overlay: consensusOverlay,
     chainKey,
     molstarInstance: instance,
     msaRef,
@@ -545,10 +556,10 @@ function StructureProfilePageInner() {
     const hovered = lastHoveredMolstarResidueRef.current;
     if (!hovered || !hovered.position3d) return;
 
-    const { chainId: hovChainId, authSeqId, masterIdx, position3d } = hovered;
+    const { chainKey: hovChainKey, chainId: hovChainId, authSeqId, masterIdx, position3d } = hovered;
     let residueLetter = '?';
     let chainLabel = `${loadedStructure}:${hovChainId}`;
-    const seq = pdbSequences.find(s => s.chainRef?.chainId === hovChainId);
+    const seq = pdbSequences.find(s => s.chainRef && makeChainKey(s.chainRef.pdbId, s.chainRef.chainId) === hovChainKey);
     if (seq) {
       residueLetter = seq.sequence[masterIdx - 1] ?? '?';
       if (seq.chainRef) chainLabel = `${seq.chainRef.pdbId}:${seq.chainRef.chainId}`;
@@ -877,10 +888,109 @@ function StructureProfilePageInner() {
 
   // The 3D canvas takes the theme's page colour as its ground.
   const [theme] = useTheme();
+  const canvasGround = theme === 'dark' ? 0x161a20 : 0xffffff;
   useEffect(() => {
     if (!instance || !isInitialized) return;
-    instance.viewer.setBackground(theme === 'dark' ? 0x161a20 : 0xffffff);
-  }, [instance, isInitialized, theme]);
+    instance.viewer.setBackground(canvasGround);
+  }, [instance, isInitialized, canvasGround]);
+
+  // ── Tiled 3D view (expert view): the active chain keeps the main viewer, every aligned chain
+  //    gets a viewer of its own beside it, and a TileBus keeps camera, highlight and selection
+  //    in step. See components/molstar/tiles. ──
+  const [tiled, setTiled] = useState(false);
+  const visibleAligned = useMemo(
+    () => (isMonomerView ? alignedStructures.filter(a => a.visible) : []),
+    [isMonomerView, alignedStructures],
+  );
+  // The structures on stage, numbered (lib/stageViews): the reference chain is 1, the aligned
+  // chains follow. An aligned chain keeps its number while its eye is off.
+  const stageViews = useMemo<StageView[]>(() => {
+    const entry = loadedStructure ?? pdbIdFromUrl;
+    if (!isMonomerView || !activeChainId || !entry) return [];
+    return [
+      { n: 1, rcsb_id: entry.toUpperCase(), auth_asym_id: activeChainId, family: activeFamily ?? null, role: 'reference', visible: true },
+      ...alignedStructures.map((a, i): StageView => ({
+        n: i + 2, rcsb_id: a.sourcePdbId, auth_asym_id: a.sourceChainId,
+        family: a.family ?? activeFamily ?? null, role: 'aligned', visible: a.visible,
+      })),
+    ];
+  }, [isMonomerView, activeChainId, loadedStructure, pdbIdFromUrl, activeFamily, alignedStructures]);
+  const stageNumbers = useMemo(
+    () => Object.fromEntries(stageViews.map(v => [makeChainKey(v.rcsb_id, v.auth_asym_id), v.n])),
+    [stageViews],
+  );
+  const numberOf = (pdbId: string, chainId: string) => stageNumbers[makeChainKey(pdbId, chainId)] ?? 0;
+
+  // Each tile is a WebGL context and browsers allow about sixteen a page.
+  const tileChains = useMemo(() => visibleAligned.slice(0, MAX_TILES), [visibleAligned]);
+  const showTiles = tiled && tileChains.length > 0;
+  const [tileBus, setTileBus] = useState<TileBus | null>(null);
+  const positionMappings = useAppSelector(state => state.sequenceRegistry.positionMappings);
+
+  // A tile reports the pointer and the click by alignment column; the sequence view follows.
+  const tileHooksRef = useRef({
+    onHover: (_tileId: string, _column: number, _authSeqId: number) => {},
+    onHoverEnd: () => {},
+    onClick: (_tileId: string, _column: number, _authSeqId: number, _additive: boolean) => {},
+  });
+  const tileChainKey = (tileId: string) => {
+    const a = alignedStructures.find(x => x.id === tileId);
+    return a ? makeChainKey(a.sourcePdbId, a.sourceChainId) : null;
+  };
+  tileHooksRef.current = {
+    onHover: (tileId, column) => {
+      const ck = tileChainKey(tileId);
+      const msa = msaRef.current;
+      if (!ck || !msa) return;
+      const row = chainRowMapRef.current[ck];
+      if (row && row.displayRow >= 0) {
+        msa.setCrosshairHighlight(row.displayRow, column - 1);
+        dispatch(setHoveredChain(ck));
+      } else {
+        msa.setHighlight(column, column);
+      }
+    },
+    onHoverEnd: () => {
+      msaRef.current?.clearHighlight();
+      dispatch(setHoveredChain(null));
+    },
+    onClick: (tileId, column, authSeqId, additive) => {
+      const ck = tileChainKey(tileId);
+      if (ck) msaRef.current?.selectResidueByChainKey(ck, column, authSeqId, additive);
+    },
+  };
+
+  useEffect(() => {
+    if (!instance || !isInitialized || !showTiles) return;
+    const bus = new TileBus(instance, {
+      onHover: (...args) => tileHooksRef.current.onHover(...args),
+      onHoverEnd: () => tileHooksRef.current.onHoverEnd(),
+      onClick: (...args) => tileHooksRef.current.onClick(...args),
+    }, canvasGround);
+    instance.setTileBus(bus);
+    setTileBus(bus);
+    return () => {
+      instance.setTileBus(null);
+      bus.dispose();
+      setTileBus(null);
+    };
+    // canvasGround is only the starting value; the effect below keeps it current.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [instance, isInitialized, showTiles]);
+
+  useEffect(() => {
+    if (!tileBus || !activeChainId) return;
+    const maps: Record<string, Record<number, number> | undefined> = {};
+    for (const a of tileChains) maps[a.id] = positionMappings[makeChainKey(a.sourcePdbId, a.sourceChainId)];
+    tileBus.setColumns(activeChainId, activePositionMapping ?? undefined, maps);
+  }, [tileBus, activeChainId, activePositionMapping, tileChains, positionMappings]);
+
+  useEffect(() => {
+    tileBus?.setBackground(canvasGround);
+  }, [tileBus, canvasGround]);
+
+  const tileCols = Math.ceil(Math.sqrt(tileChains.length + 1));
+  const tileRows = Math.ceil((tileChains.length + 1) / tileCols);
 
   const expertHintActive = useAppSelector(selectExpertHintActive);
 
@@ -949,6 +1059,15 @@ function StructureProfilePageInner() {
     },
     [instance, alignChainById, dispatch, store, viewMode, handleFocusBindingSiteForLLM, handleShowChainInterface],
   );
+
+  // Development only: send viewer actions by hand from the browser console, to try what the
+  // viewer does with an action before (or without) the assistant producing it:
+  //   __runViewerActions([{ type: 'StyleResidues', args: { targets: [...], color: '#d62728' } }])
+  useEffect(() => {
+    if (process.env.NODE_ENV === 'production') return;
+    (window as unknown as { __runViewerActions?: typeof runViewerActions }).__runViewerActions = runViewerActions;
+    return () => { delete (window as unknown as { __runViewerActions?: unknown }).__runViewerActions; };
+  }, [runViewerActions]);
 
   // Run a single suggested action (clicked chip). Failures are swallowed to a
   // console warning — the chip is best-effort.
@@ -1098,7 +1217,6 @@ function StructureProfilePageInner() {
         })();
         const body = {
           text,
-          ...assistantProfileField(),
           page_context: {
             page: 'structure',
             rcsb_id: loadedStructure,
@@ -1110,6 +1228,11 @@ function StructureProfilePageInner() {
             view_state: instance?.getViewState() ?? null,
             active_monomer_chain: activeChainId,
             active_family: activeFamily,
+            // The structures on stage in expert view, by the numbers the user sees, so a
+            // request can name one of them ("structure 2"). One whose eye is off is sent
+            // too, marked hidden, so the answer can say that instead of "no structure 3".
+            views: stageViews.map(({ visible, ...v }) => (visible ? v : { ...v, hidden: true })),
+            layout: showTiles ? 'tiled' : 'superposed',
             loaded_tracks: loadedTracks,
           },
         };
@@ -1176,18 +1299,25 @@ function StructureProfilePageInner() {
         const failed = reports.filter(r => !r.ok);
         const dropped = data.dropped_actions ?? [];
         if (failed.length > 0 || dropped.length > 0) {
+          // A reason the backend wrote for the user (a residue set that could not be drawn, a
+          // change that does not reach a numbered structure) is said as it is; anything else
+          // keeps the action's name in front. One the answer already carries is not repeated.
+          const plain = (d: { type: string; on?: boolean }) =>
+            d.on || d.type === 'StyleResidues' || d.type === 'IsolateResidues';
           const parts: string[] = [
             ...failed.map(r => `${r.action.type}: ${r.error ?? 'unknown'}`),
-            ...dropped.map(d => `${d.type}: ${d.reason}`),
+            ...dropped
+              .filter(d => !(data.answer_markdown ?? '').includes(d.reason))
+              .map(d => (plain(d) ? d.reason : `${d.type}: ${d.reason}`)),
           ];
-          const appliedOk = reports.filter(r => r.ok).length;
+          const ok = reports.filter(r => r.ok);
           const detail = parts.join('; ');
           // If at least some actions applied, or there's an answer/cards to show,
           // a soft note; only a hard error if nothing useful came back.
-          const haveContent = appliedOk > 0 || !!data.answer_markdown || (data.cards?.length ?? 0) > 0 || (data.suggested_actions?.length ?? 0) > 0;
-          return haveContent
-            ? { summary: `${appliedOk} applied; issues: ${detail}` }
-            : { error: detail };
+          const haveContent = ok.length > 0 || !!data.answer_markdown || (data.cards?.length ?? 0) > 0 || (data.suggested_actions?.length ?? 0) > 0;
+          if (!haveContent) return { error: detail };
+          const done = describeAppliedActions(ok.map(r => r.action as unknown as AssistantViewerActionCall));
+          return { summary: [done, detail ? `Not done: ${detail}.` : ''].filter(Boolean).join(' ') || 'Answer ready.' };
         }
         // The confirmation of a view change is written here, from the actions
         // that actually ran, not by the model.
@@ -1203,6 +1333,8 @@ function StructureProfilePageInner() {
     viewMode,
     activeChainId,
     activeFamily,
+    stageViews,
+    showTiles,
     store,
     runViewerActions,
     canUndo,
@@ -1229,6 +1361,7 @@ function StructureProfilePageInner() {
   // The page on the desk: the Structure panel docked at the left, then a column of two cards,
   // the viewport over the sequence, with a splitter between them.
   return (
+    <StageNumbersContext.Provider value={stageNumbers}>
     <AssistantTargetProvider value={assistantValue}>
     <div className="h-full w-full flex gap-2 p-2 overflow-hidden">
       {chainsToFetch.map(chain => (
@@ -1281,6 +1414,17 @@ function StructureProfilePageInner() {
                 <span className="hb-view-meta">whole assembly</span>
               )}
               <span className="flex-1" />
+              {tileChains.length > 0 && (
+                <Segmented
+                  className="mr-1.5"
+                  value={tiled ? 'tiles' : 'one'}
+                  onChange={v => setTiled(v === 'tiles')}
+                  options={[
+                    { value: 'one', label: 'Superposed', title: 'Every aligned chain in one view, superposed on this chain' },
+                    { value: 'tiles', label: 'Tiled', title: 'One view per chain, side by side; they turn, highlight and select together' },
+                  ]}
+                />
+              )}
               <Segmented
                 value={isMonomerView ? 'expert' : 'easy'}
                 onChange={mode => {
@@ -1316,13 +1460,48 @@ function StructureProfilePageInner() {
 
             {/* The stage: Mol* draws here; what floats over it keeps to the corners. */}
             <div className="relative flex-1 min-h-0 bg-hb-page">
+              {/* One view, or a grid of them. The main viewer's element is the same node in both
+                  (Mol* is mounted in it and would be torn down if it were replaced). */}
               <div
-                ref={containerRef}
                 className="absolute inset-0"
-                onMouseDown={handleContainerMouseDown}
-                onMouseUp={handleContainerMouseUp}
-                onContextMenu={handleSuppressContextMenu}
-              />
+                style={showTiles ? {
+                  display: 'grid',
+                  gridTemplateColumns: `repeat(${tileCols}, minmax(0, 1fr))`,
+                  gridTemplateRows: `repeat(${tileRows}, minmax(0, 1fr))`,
+                  gap: 1,
+                  background: 'var(--hb-card-line)',
+                } : undefined}
+              >
+                <div className={showTiles ? 'relative min-w-0 min-h-0 bg-hb-page' : 'absolute inset-0'}>
+                  <div
+                    ref={containerRef}
+                    className="absolute inset-0"
+                    onMouseDown={handleContainerMouseDown}
+                    onMouseUp={handleContainerMouseUp}
+                    onContextMenu={handleSuppressContextMenu}
+                  />
+                  {showTiles && activeChainId && (
+                    <TileCaption n={1} pdbId={loadedStructure ?? pdbIdFromUrl} chainId={activeChainId} family={activeFamily}>
+                      {visibleAligned.length > tileChains.length && (
+                        <span className="hb-note">{visibleAligned.length - tileChains.length} more aligned chains not tiled</span>
+                      )}
+                    </TileCaption>
+                  )}
+                </div>
+                {showTiles && tileChains.map(a => (
+                  <TileCell
+                    key={a.id}
+                    id={a.id}
+                    n={numberOf(a.sourcePdbId, a.sourceChainId)}
+                    pdbId={a.sourcePdbId}
+                    chainId={a.sourceChainId}
+                    family={a.family ?? activeFamily}
+                    rmsd={a.rmsd}
+                    transform={instance?.getAlignedTransform(a.id) ?? null}
+                    bus={tileBus}
+                  />
+                ))}
+              </div>
 
               {!ready && !error && (
                 <LoadingOverlay text={isLoading ? 'loading the structure' : 'starting the viewer'} />
@@ -1429,5 +1608,6 @@ function StructureProfilePageInner() {
       <ResiduePopupLayer popups={popups} instance={instance} onClose={removePopup} onCloseAll={clearPopups} onFocusResidue={handleFocusResidue} onAlignChain={isMonomerView ? handleDirectAlign : undefined} onHoverResidue={handleHoverResidueMsa} />
     </div>
     </AssistantTargetProvider>
+    </StageNumbersContext.Provider>
   );
 }
