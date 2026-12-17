@@ -66,6 +66,7 @@ import { alignAndSuperpose } from 'molstar/lib/mol-model/structure/structure/uti
 import { StructureSelectionQueries } from 'molstar/lib/mol-plugin-state/helpers/structure-selection-query';
 import { StructureSelection, QueryContext } from 'molstar/lib/mol-model/structure';
 import { setStructureOverpaint } from 'molstar/lib/mol-plugin-state/helpers/structure-overpaint';
+import { setStructureWindow } from '../core/layers';
 import { OrderedSet } from 'molstar/lib/mol-data/int';
 import { ResidueColoring } from '../coloring/types';
 import { removeSequence } from '@/store/slices/sequence_registry';
@@ -520,6 +521,8 @@ private componentLabelText(key: string, component: Component): string {
         plugin, components, 0.75,
         async (structure) => Structure.toStructureElementLoci(structure)
       );
+      // A window with no mask behind it is a leftover; one with a mask stays as it is.
+      if (!this.activeAlignedWindowMasks.has(alignedStructureId)) await setStructureWindow(plugin, components, null);
     } catch (_) { /* ignore */ }
   }
 
@@ -722,6 +725,8 @@ private componentLabelText(key: string, component: Component): string {
     );
     if (chainComponents.length === 0) return;
 
+    // The whole chain, ghosted: a window left by "in-range only" goes with it.
+    await setStructureWindow(plugin, chainComponents, null);
     await setStructureTransparency(
       plugin,
       chainComponents,
@@ -767,6 +772,7 @@ private componentLabelText(key: string, component: Component): string {
     if (chainComponents.length === 0) return;
 
     const transparency = (ghost && isAlphaBeta) ? STRUCTURE_GHOST_TRANSPARENCY : 0;
+    await setStructureWindow(plugin, chainComponents, null);
     await setStructureTransparency(
       plugin,
       chainComponents,
@@ -2177,31 +2183,6 @@ const color = getMolstarGhostColor(family);
 
 
   // ============================================================
-  // Outline mode toggle (for window mask)
-  // ============================================================
-
-  private setIncludeTransparent(include: boolean): void {
-    const plugin = this.viewer.ctx;
-    if (!plugin?.canvas3d) return;
-
-    const current = plugin.canvas3d.props.postprocessing;
-    if (current.outline.name !== 'on') return;
-
-    plugin.canvas3d.setProps({
-      postprocessing: {
-        ...current,
-        outline: {
-          name: 'on' as const,
-          params: {
-            ...current.outline.params,
-            includeTransparent: include,
-          }
-        }
-      }
-    });
-  }
-
-  // ============================================================
   // Window mask -- primary chain
   // ============================================================
 
@@ -2229,18 +2210,11 @@ const color = getMolstarGhostColor(family);
     // Store mask state for re-application after colorscheme changes
     this.activeWindowMask = { chainId, visibleAuthSeqIds, pinnedAuthSeqIds };
 
-    this.setIncludeTransparent(false);
-
-    const visibleSet = new Set(visibleAuthSeqIds);
-    const outOfRange = observed.authSeqIds.filter(id => !visibleSet.has(id));
-
-    if (outOfRange.length > 0) {
-      await setStructureTransparency(
-        plugin, chainComponents, 1,
-        async (s) => executeQuery(buildMultiResidueQuery(chainId, outOfRange), s)
-          ?? StructureElement.Loci.none(s)
-      );
-    }
+    // Out of range: clipped, not made transparent. A fully transparent residue still writes
+    // the depth the outline is traced from, so it would leave an outline; a clipped one does
+    // not, and the ghost in range keeps its own (see core/layers.ts).
+    await setStructureWindow(plugin, chainComponents, (_component, root) =>
+      visibleAuthSeqIds.length > 0 ? executeQuery(buildMultiResidueQuery(chainId, visibleAuthSeqIds), root) : null);
 
     // In range: the same ghost transparency the whole chain has without a mask
     // (applyGhostToChain), so switching "in-range only" on does not turn the
@@ -2267,8 +2241,8 @@ const color = getMolstarGhostColor(family);
 
   async clearWindowMask(chainId: string): Promise<void> {
     this.activeWindowMask = null;
+    // The ghost look of the whole chain; it takes the window away.
     await this.applyGhostToChain(chainId);
-    this.setIncludeTransparent(true);
   }
 
   // ============================================================
@@ -2313,16 +2287,9 @@ const color = getMolstarGhostColor(family);
       targetChainId, alignedStructureId, sourceChainId, visibleAuthSeqIds, pinnedAuthSeqIds,
     });
 
-    const visibleSet = new Set(visibleAuthSeqIds);
-    const outOfRange = observed.authSeqIds.filter(id => !visibleSet.has(id));
-
-    if (outOfRange.length > 0) {
-      await setStructureTransparency(
-        plugin, components, 1,
-        async (s) => executeQuery(buildMultiResidueQuery(sourceChainId, outOfRange), s)
-          ?? StructureElement.Loci.none(s)
-      );
-    }
+    // Out of range: clipped, as on the primary chain (applyWindowMask).
+    await setStructureWindow(plugin, components, (_component, root) =>
+      visibleAuthSeqIds.length > 0 ? executeQuery(buildMultiResidueQuery(sourceChainId, visibleAuthSeqIds), root) : null);
 
     if (visibleAuthSeqIds.length > 0) {
       // 0.75 matches the aligned-chain ghost baseline (see loadAlignedStructure).
@@ -2362,6 +2329,7 @@ const color = getMolstarGhostColor(family);
     const components = this.findHierarchyComponentsForRef(aligned.chainComponentRef);
     if (components.length === 0) return;
 
+    await setStructureWindow(plugin, components, null);
     await setStructureTransparency(
       plugin, components, 0.75,
       async (structure) => Structure.toStructureElementLoci(structure)

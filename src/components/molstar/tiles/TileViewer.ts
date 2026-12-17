@@ -24,7 +24,7 @@ import { setStructureLayers, StructureLayers } from '../core/layers';
 import { MolstarViewer } from '../core/MolstarViewer';
 import { buildResidueSetQuery } from '../core/queries';
 import { rcsbModelSource } from '../core/rcsbSource';
-import { residueNumbers, residuesLoci } from '../core/residueIndex';
+import { residuesLoci } from '../core/residueIndex';
 import { TILE_POSTPROCESSING } from '../rendering/postprocessing-config';
 import { molstarRepr } from '../services/MolstarInstance';
 import { tileSpec } from '../spec';
@@ -73,7 +73,6 @@ export class TileViewer {
   private mask: TileMask | null = null;
   private painting: Promise<void> | null = null;
   private stale = false;
-  private outlineOnTransparent = true;
 
   /** `background` is the canvas ground as 0xRRGGBB, set before anything is drawn. */
   constructor(container: HTMLElement, readonly chain: TileChain, private background: number) {
@@ -207,32 +206,18 @@ export class TileViewer {
           layers.transparency.push({ loci, value: 0 });
         }
         if (mask) {
-          const visible = new Set(mask.visible);
-          const out = residueNumbers(root, chainId).filter(id => !visible.has(id));
-          layers.transparency.push({ loci: residuesLoci(root, chainId, out), value: 1 });
+          // Out of range: clipped (the window), so those residues leave no outline; in range
+          // the ghost, with the pinned residues solid. The main viewer does the same in
+          // applyWindowMask.
+          layers.window = { keep: mask.visible.length > 0 ? residuesLoci(root, chainId, mask.visible) : null };
           layers.transparency.push({ loci: residuesLoci(root, chainId, mask.visible), value: GHOST });
           layers.transparency.push({ loci: residuesLoci(root, chainId, mask.pinned), value: 0 });
         }
         return layers;
       });
-      // Under a mask the residues out of range are fully transparent, and an outline that
-      // includes transparent geometry would still trace them (the main viewer does the same
-      // in applyWindowMask / clearWindowMask).
-      this.setOutlineOnTransparent(!mask);
     } catch (err) {
       console.warn(`[tile ${this.chain.id}] repaint failed:`, err);
     }
-  }
-
-  private setOutlineOnTransparent(include: boolean): void {
-    const canvas = this.viewer.ctx?.canvas3d;
-    if (!canvas || this.outlineOnTransparent === include) return;
-    this.outlineOnTransparent = include;
-    canvas.setProps({
-      postprocessing: {
-        outline: { name: 'on' as const, params: { ...TILE_POSTPROCESSING.outline.params, includeTransparent: include } },
-      },
-    });
   }
 
   // ── Residue sets drawn on top of the chain ───────────────────────────────
