@@ -36,7 +36,7 @@ import type { ActiveChainInterface } from '@/components/structure/ChainInterface
 import { ResizablePanelGroup, ResizablePanel } from '@/components/ui/resizable';
 import { PanelResizeHandle, type ImperativePanelHandle } from 'react-resizable-panels';
 import { Busy, Segmented } from '@/components/harbor/controls';
-import { IconCube } from '@/components/harbor/icons';
+import { IconCube, IconExport } from '@/components/harbor/icons';
 import { PromptLine } from '@/components/harbor/PromptLine';
 import { useTheme } from '@/components/harbor/theme';
 import { getHexForFamily } from '@/components/molstar/colors/palette';
@@ -976,6 +976,7 @@ function StructureProfilePageInner() {
   // Each tile is a WebGL context and browsers allow about sixteen a page.
   const tileChains = useMemo(() => visibleAligned.slice(0, MAX_TILES), [visibleAligned]);
   const showTiles = tiled && tileChains.length > 0;
+  const [savingImage, setSavingImage] = useState(false);
   const [tileBus, setTileBus] = useState<TileBus | null>(null);
   const positionMappings = useAppSelector(state => state.sequenceRegistry.positionMappings);
 
@@ -1393,6 +1394,18 @@ function StructureProfilePageInner() {
   ]);
 
   const ready = isInitialized && !isLoading;
+  const handleSaveImage = async () => {
+    if (!instance) return;
+    const name = [loadedStructure ?? pdbIdFromUrl, isMonomerView && activeChainId].filter(Boolean).join('_');
+    setSavingImage(true);
+    try {
+      await instance.viewer.saveImage(`${name}.png`);
+    } catch (e) {
+      console.error('Saving the 3D view failed', e);
+    } finally {
+      setSavingImage(false);
+    }
+  };
   // The sequence view needs an alpha or beta chain: nothing else has an alignment.
   const hasSequence = isMonomerView || !!expertDefaultChainId;
   const NO_SEQUENCE_TIP = 'No alpha or beta tubulin chain';
@@ -1549,6 +1562,16 @@ function StructureProfilePageInner() {
                   { value: 'seq', label: 'Seq', title: hasSequence ? 'The sequence view only' : NO_SEQUENCE_TIP, disabled: !hasSequence },
                 ]}
               />
+              {/* Tiles are viewers of their own; the main one would save only the first of them. */}
+              <button
+                type="button"
+                className="hb-icon-btn ml-1 disabled:opacity-40 disabled:pointer-events-none"
+                title="Save the 3D view as an image"
+                disabled={!ready || showTiles || savingImage}
+                onClick={handleSaveImage}
+              >
+                <IconExport size={14} />
+              </button>
             </div>
 
             {/* The stage: Mol* draws here; what floats over it keeps to the corners. */}

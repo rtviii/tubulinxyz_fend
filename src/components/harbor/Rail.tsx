@@ -11,7 +11,7 @@ import { useAppDispatch, useAppSelector, useAppStore } from '@/store/store';
 import { selectSidePanelOpen, setSidePanelOpen } from '@/store/slices/chainFocusSlice';
 import { collectDiagnostics, installDiagnostics } from '@/lib/diagnostics';
 import { Check, Glyph, Popover, SectionHead } from './controls';
-import { IconCube, IconExport, IconGrid, IconHome, IconMail, IconSidePanel, IconTheme } from './icons';
+import { IconCube, IconGrid, IconHome, IconMail, IconSidePanel, IconTheme } from './icons';
 import { useTheme } from './theme';
 
 // The structure the rail's viewer button opens from anywhere but a structure page: the tubulin
@@ -90,10 +90,6 @@ export function Rail() {
           <IconSidePanel />
         </button>
       )}
-      <div className="hb-rail-sep" />
-      <Link href="/export" className="hb-rail-btn" data-on={on(pathname === '/export')} title="Export a figure">
-        <IconExport />
-      </Link>
       <div className="flex-1" />
       <button type="button" className="hb-rail-btn" onClick={toggleTheme} title={theme === 'dark' ? 'Light theme' : 'Dark theme'}>
         <IconTheme />

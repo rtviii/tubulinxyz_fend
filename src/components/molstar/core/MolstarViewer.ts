@@ -16,6 +16,9 @@ import { ribxzSpec } from '../spec';
 import { EnhancedTubulinSplitPreset } from '../colors/preset_structure'; // <-- Add import
 import { Subscription } from 'rxjs';
 
+// Longest side, in pixels, of an image saved from the viewer; a larger canvas keeps its own size.
+const IMAGE_LONG_SIDE = 3200;
+
 /**
  * Pure Molstar wrapper - handles lifecycle and low-level canvas operations.
  * No Redux, no business logic.
@@ -91,6 +94,27 @@ export class MolstarViewer {
         },
       },
     });
+  }
+
+  /**
+   * Download what the canvas shows as a PNG: same camera, colours and ground, drawn again
+   * off-screen with the longest side at IMAGE_LONG_SIDE. False when there is nothing to draw
+   * (the 3D panel is collapsed).
+   */
+  async saveImage(filename: string): Promise<boolean> {
+    const helper = this.ctx?.helpers.viewportScreenshot;
+    const gl = this.ctx?.canvas3d?.webgl.gl;
+    if (!helper || !gl) return false;
+    const { drawingBufferWidth: width, drawingBufferHeight: height } = gl;
+    if (width <= 0 || height <= 0) return false;
+    // Mol*'s named sizes are all 16:9 and would reframe the view; keep the canvas's own shape.
+    const k = Math.max(1, IMAGE_LONG_SIDE / Math.max(width, height));
+    helper.behaviors.values.next({
+      ...helper.values,
+      resolution: { name: 'custom', params: { width: Math.round(width * k), height: Math.round(height * k) } },
+    });
+    await helper.download(filename);
+    return true;
   }
 
   // --- Data Loading ---
