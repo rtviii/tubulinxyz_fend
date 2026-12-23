@@ -97,6 +97,9 @@ const CONTRIBUTORS: { name: string; email?: string }[] = [
   { name: 'Filip Šroubek', email: 'sroubekf@utia.cas.cz' },
 ];
 
+const FOOTER_LABEL = 'text-right whitespace-nowrap text-hb-ink-4';
+const FOOTER_LINK = 'hover:text-hb-ink-1 underline-offset-2 hover:underline';
+
 export default function Page() {
   const [spinning, setSpinning] = useState(true);
   const [demoOpen, setDemoOpen] = useState(false);
@@ -408,48 +411,51 @@ export default function Page() {
             </a>
           </div>
 
-          <div className="text-right leading-relaxed">
-            <p className="text-[10px] text-hb-ink-3">
-              Developed by{' '}
+          {/* Credits as label / value rows: short values, so nothing carries over a line. */}
+          <dl className="grid grid-cols-[auto_auto] gap-x-3 gap-y-px text-[10px] leading-snug text-hb-ink-3">
+            <dt className={FOOTER_LABEL}>Developed by</dt>
+            <dd>
               {CONTRIBUTORS.map((person, i) => (
                 <React.Fragment key={person.name}>
-                  {i > 0 && (i === CONTRIBUTORS.length - 1 ? ' & ' : ', ')}
+                  {i > 0 && ', '}
                   {person.email ? (
-                    <a href={`mailto:${person.email}`} title={person.email}
-                       className="hover:text-hb-ink-1 underline-offset-2 hover:underline">
+                    <a href={`mailto:${person.email}`} title={person.email} className={FOOTER_LINK}>
                       {person.name}
                     </a>
                   ) : person.name}
                 </React.Fragment>
               ))}
-              .
               <a href={`mailto:${CONTACT_EMAIL}`}
-                 className="inline-flex items-center gap-0.5 ml-1.5 align-middle hover:text-hb-ink-1"
+                 className="inline-flex items-center gap-0.5 ml-2.5 align-middle hover:text-hb-ink-1"
                  title="Get in touch">
                 <Mail size={10} />
                 Get in touch
               </a>
-            </p>
-            <p className="text-[10px] text-hb-ink-3">
-              The assistant&apos;s language models are provided by{' '}
-              <a href={LLM_PROVIDER_LOGO.href} target="_blank" rel="noopener noreferrer"
-                 className="hover:text-hb-ink-1 underline-offset-2 hover:underline">
+            </dd>
+
+            <dt className={FOOTER_LABEL}>Language models</dt>
+            <dd>
+              provided by{' '}
+              <a href={LLM_PROVIDER_LOGO.href} target="_blank" rel="noopener noreferrer" className={FOOTER_LINK}>
                 e-INFRA CZ
               </a>
-              {' '}(CERIT-SC), whom we thank for the access.
-            </p>
-            <p className="text-[10px] text-hb-ink-3">
-              Literature-curated mutations and modifications come from{' '}
-              <a href={TUBULIN_DATABASE_PAPER} target="_blank" rel="noopener noreferrer"
-                 className="hover:text-hb-ink-1 underline-offset-2 hover:underline">
+              {' '}(CERIT-SC)
+            </dd>
+
+            <dt className={FOOTER_LABEL}>Literature data</dt>
+            <dd>
+              <a href={TUBULIN_DATABASE_PAPER} target="_blank" rel="noopener noreferrer" className={FOOTER_LINK}>
                 The Tubulin Database
               </a>
-              {' '}of the Morrissette lab, UC Irvine (Abbaali et al., 2023).
-            </p>
-            <p className="text-[10px] text-hb-ink-4">
-              Built with structural data from the Protein Data Bank. Content licensed under CC BY 4.0.
-            </p>
-          </div>
+              , Morrissette lab, UC Irvine (Abbaali et al., 2023)
+            </dd>
+
+            <dt className={FOOTER_LABEL}>Structures</dt>
+            <dd>Protein Data Bank</dd>
+
+            <dt className={FOOTER_LABEL}>Licence</dt>
+            <dd>CC BY 4.0</dd>
+          </dl>
         </div>
       </footer>
     </div>
